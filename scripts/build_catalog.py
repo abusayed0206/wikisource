@@ -80,17 +80,22 @@ def fetch_categories_batch(titles):
 
 
 def extract_author(cats, epub_creator):
+    # API returns category names with spaces (e.g. "জুল ভার্ন রচিত"); normalize to
+    # underscores so the "_রচিত"/"_অনূদিত" suffix check matches.
     for c in cats:
+        cu = c.replace(" ", "_")
         for suf in AUTHOR_SUFFIXES:
-            if c.endswith(suf):
-                return c[:-len(suf)].replace("_", " ").strip()
+            if cu.endswith(suf):
+                name = cu[:-len(suf)].replace("_", " ").strip()
+                if name and name != "অজ্ঞাত লেখক":  # "unknown author" is not a real author
+                    return name
     if epub_creator and epub_creator != "অজ্ঞাত লেখক":
         return epub_creator
     return None
 
 
 def author_source(cats, epub_creator):
-    if any(c.endswith(AUTHOR_SUFFIXES) for c in cats):
+    if any(c.replace(" ", "_").endswith(AUTHOR_SUFFIXES) for c in cats):
         return "category"
     if epub_creator and epub_creator != "অজ্ঞাত লেখক":
         return "epub"
