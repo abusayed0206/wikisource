@@ -1,0 +1,10 @@
+# generated test artifacts (keep .py scripts and .md docs)
+*.epub
+*.zim
+*.dat
+*.html
+api.json
+zim.head
+__pycache__/
+*.pyc
+.DS_Store
