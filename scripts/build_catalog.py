@@ -37,10 +37,10 @@ AUTHOR_SUFFIXES = ("_রচিত", "_অনূদিত")  # authored-by / tran
 
 
 def api(params):
-    """MediaWiki Action API call (urllib is fine for bn.wikisource.org API)."""
+    """MediaWiki Action API call via POST (avoids HTTP 414 on batched titles)."""
     p = {**params, "format": "json", "formatversion": "2"}
-    url = API + "?" + urllib.parse.urlencode(p)
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    data = urllib.parse.urlencode(p).encode("utf-8")
+    req = urllib.request.Request(API, data=data, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode("utf-8"))
 
