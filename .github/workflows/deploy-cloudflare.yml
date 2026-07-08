@@ -1,22 +1,20 @@
-name: Deploy to Cloudflare
+name: Deploy to Cloudflare R2
 
 # ACTION 2 (consumer) — disconnected from Action 1.
-# Triggered by a release publication (auto, needs a PAT — see note below) or
-# manually. Downloads the release assets (EPUBs + catalog JSON) and uploads them
-# to Cloudflare R2 (default) or Pages.
+# Triggered by a release publication (auto, needs a PAT — see note) or manually.
+# Downloads the release assets (EPUBs + catalog JSON) and uploads them to the R2
+# bucket `wikisource` via the S3-compatible API. Public access is served from the
+# custom domain bdlit.sayed.app.
 #
-# NOTE on auto-trigger: releases created with the default GITHUB_TOKEN do NOT
-# fire the `release` event (GitHub prevents loops). For full automation, create
-# a fine-grained PAT with `contents:write`, set it as the PAT_TOKEN secret, and
-# uncomment the GH_TOKEN line in download-epubs.yml to use it for release creation.
-# Until then, run this workflow manually after Action 1 finishes.
+# NOTE on auto-trigger: releases created with the default GITHUB_TOKEN do NOT fire
+# the `release` event. For full automation, create a fine-grained PAT with
+# `contents:write`, set it as PAT_TOKEN, and use it in download-epubs.yml's
+# GH_TOKEN. Until then, run this workflow manually after Action 1 finishes.
 #
-# Required GitHub secrets:
-#   CF_API_TOKEN   Cloudflare API token with R2 read+write permission
-#   CF_ACCOUNT_ID  Cloudflare account ID
-#   R2_BUCKET      R2 bucket name (e.g. bnws) — must already exist
-# Optional (for Pages instead of R2):
-#   CF_PAGES_PROJECT  Pages project name
+# Required GitHub secrets (already set):
+#   KEY     R2 access key id (S3 API)
+#   SECRET  R2 secret access key (S3 API)
+#   S3      R2 S3 endpoint URL (https://<account>.r2.cloudflarestorage.com)
 
 on:
   release:
@@ -27,16 +25,19 @@ on:
         description: 'Release tag to deploy (empty = latest)'
         required: false
         default: ''
-      target:
-        description: 'Deploy target: r2 or pages'
-        required: false
-        default: 'r2'
 
 jobs:
   deploy:
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'epubs-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SECRET }}
+      AWS_DEFAULT_REGION: auto
+      BUCKET: wikisource
+      EP: ${{ secrets.S3 }}
+      DOMAIN: bdlit.sayed.app
     steps:
       - uses: actions/checkout@v4
 
@@ -50,60 +51,49 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: List R2 buckets + current contents (sanity check)
+        run: |
+          echo "=== buckets ==="
+          aws s3 ls --endpoint-url "$EP"
+          echo "=== s3://$BUCKET/ before ==="
+          aws s3 ls "s3://$BUCKET/" --endpoint-url "$EP" || echo "(empty/new)"
+
       - name: Download release assets
         run: |
           mkdir -p deploy/epubs
           gh release download "${{ steps.tag.outputs.tag }}" --dir deploy --clobber \
             --pattern '*.tar' --pattern '*.json'
           tar -xf deploy/epubs.tar -C deploy/epubs
-          echo "=== downloaded ==="
-          ls -la deploy/
           echo "EPUB count: $(find deploy/epubs -name '*.epub' | wc -l)"
+          ls -la deploy/
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install wrangler
-        run: npm install -g wrangler@latest
-
-      # ─────────── R2 deploy (default) ───────────
       - name: Upload catalog JSON to R2
-        if: ${{ inputs.target != 'pages' }}
         run: |
-          BUCKET="${{ secrets.R2_BUCKET }}"
           for f in manifest index authors categories; do
-            wrangler r2 object put "$BUCKET/catalog/$f.json" --file="deploy/$f.json" \
-              --content-type=application/json --cache-control="public, max-age=86400"
+            aws s3 cp "deploy/$f.json" "s3://$BUCKET/catalog/$f.json" --endpoint-url "$EP" \
+              --content-type application/json --cache-control "public, max-age=86400" --no-progress
           done
-          echo "Catalog uploaded to R2 bucket $BUCKET/catalog/"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          echo "Catalog uploaded to s3://$BUCKET/catalog/"
 
       - name: Upload EPUBs to R2
-        if: ${{ inputs.target != 'pages' }}
         run: |
-          BUCKET="${{ secrets.R2_BUCKET }}"
-          n=0
-          for f in deploy/epubs/*.epub; do
-            wrangler r2 object put "$BUCKET/books/$(basename "$f")" --file="$f" \
-              --content-type=application/epub+zip --cache-control="public, max-age=31536000, immutable"
-            n=$((n+1))
-            [ $((n % 50)) -eq 0 ] && echo "  uploaded $n..."
-          done
-          echo "Uploaded $n EPUBs to R2 bucket $BUCKET/books/"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          aws s3 cp deploy/epubs/ "s3://$BUCKET/books/" --recursive --endpoint-url "$EP" \
+            --exclude "*" --include "*.epub" \
+            --content-type "application/epub+zip" --cache-control "public, max-age=86400" --no-progress
+          echo "=== s3://$BUCKET/books/ after ==="
+          aws s3 ls "s3://$BUCKET/books/" --endpoint-url "$EP"
 
-      # ─────────── Pages deploy (alternative) ───────────
-      # Pages fits 618 EPUBs (<20k files, each <25MB). Use if you prefer Pages over R2.
-      - name: Deploy to Cloudflare Pages
-        if: ${{ inputs.target == 'pages' }}
+      - name: Verify public access via custom domain
         run: |
-          mkdir -p site/catalog site/books
-          cp deploy/manifest.json deploy/index.json deploy/authors.json deploy/categories.json site/catalog/
-          cp deploy/epubs/*.epub site/books/
-          npx wrangler pages deploy site --project-name="${{ secrets.CF_PAGES_PROJECT }}"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          echo "=== Checking https://$DOMAIN ==="
+          for path in catalog/manifest.json catalog/index.json catalog/authors.json; do
+            echo -n "  $path: "
+            curl -sS -o /dev/null -w "HTTP=%{http_code} TYPE=%{content_type} SIZE=%{size_download}\n" \
+              "https://$DOMAIN/$path" || echo "FAIL"
+          done
+          EPUB=$(find deploy/epubs -name '*.epub' | head -1 | xargs -n1 basename)
+          echo -n "  books/$EPUB: "
+          curl -sS -o /dev/null -w "HTTP=%{http_code} TYPE=%{content_type} SIZE=%{size_download}\n" \
+            "https://$DOMAIN/books/$EPUB" || echo "FAIL"
