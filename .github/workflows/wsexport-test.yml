@@ -1,124 +1,88 @@
-name: WSexport EPUB Test
+name: WSexport EPUB Download
 
-# Manual trigger only. Run 1 is DIAGNOSTIC: it answers two questions:
-#   Phase 1: Can the GitHub Actions (Azure) runner reach bn.wikisource.org's API?
-#            (If 403/Anubis -> WSexport Docker is doomed; use Kiwix ZIM instead.)
-#   Phase 2: Does the self-hosted WSexport Docker stack produce a real EPUB?
-#            (Self-discovering: prints docker-compose + CLI --help so we can fix
-#            any wrong option names on run 2.)
+# Manual trigger. Downloads COMPLETE EPUBs directly from the hosted WSexport
+# endpoint (ws-export.wmcloud.org). Confirmed working from GitHub Actions
+# (Azure IP returns HTTP 200 + valid EPUB; the 403 was specific to the
+# developer's residential IP, not a general script block).
+#
+# No Docker, no self-hosting, no HTML parsing — just the official complete EPUBs.
 on:
   workflow_dispatch:
     inputs:
-      book_title:
-        description: 'Bengali Wikisource book title to export'
+      books:
+        description: 'Comma-separated Bengali book titles to download'
         required: false
-        default: 'পূর্ব পাকিস্তানে বেতার'
+        default: 'পূর্ব পাকিস্তানে বেতার,৮০ দিনে ভূপ্রদক্ষিণ,অগ্নিপরীক্ষা,অনুসন্ধান'
       format:
-        description: 'Export format (epub-3, epub, epub-2)'
+        description: 'EPUB format (epub-3, epub, epub-2)'
         required: false
         default: 'epub-3'
 
 jobs:
-  test:
+  download:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
-      # ──────────────────────────────────────────────────────────────
-      # PHASE 1 — API reachability from GitHub Actions (THE critical test)
-      # ──────────────────────────────────────────────────────────────
-      - name: Phase 1 — Test bn.wikisource.org reachability from runner
+      - name: Reachability check (API + hosted WSexport)
         run: |
-          UA="BnWsExportTest/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
-          echo "===== 1a. Action API (siteinfo) ====="
+          UA="BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
+          echo "=== bn.wikisource.org API ==="
           curl -sS -L -A "$UA" \
             "https://bn.wikisource.org/w/api.php?action=query&meta=siteinfo&siprop=general&format=json" \
-            -o api.json -w "HTTP=%{http_code} SIZE=%{size_download}\n"
-          head -c 300 api.json; echo
-          echo "===== 1b. REST API (page/html of test book) ====="
+            -o /dev/null -w "API HTTP=%{http_code}\n"
+          echo "=== hosted WSexport (one test book) ==="
           curl -sS -L -A "$UA" \
-            "https://bn.wikisource.org/api/rest_v1/page/html/%E0%A6%AA%E0%A7%82%E0%A6%B0%E0%A7%8D%E0%A6%AC_%E0%A6%AA%E0%A6%BE%E0%A6%95%E0%A6%BF%E0%A6%B8%E0%A7%8D%E0%A6%A4%E0%A6%BE%E0%A6%A8%E0%A7%87_%E0%A6%AC%E0%A7%87%E0%A6%A4%E0%A6%BE%E0%A6%B0" \
-            -o rest.dat -w "HTTP=%{http_code} SIZE=%{size_download} TYPE=%{content_type}\n"
-          echo "===== 1c. Hosted WSexport (expect 403 — confirms the block from cloud too) ====="
-          curl -sS -L -A "$UA" \
-            "https://ws-export.wmcloud.org/?format=epub-3&lang=bn&page=%E0%A6%AA%E0%A7%82%E0%A6%B0%E0%A7%8D%E0%A6%AC_%E0%A6%AA%E0%A6%BE%E0%A6%95%E0%A6%BF%E0%A6%B8%E0%A7%8D%E0%A6%A4%E0%A6%BE%E0%A6%A8%E0%A7%87_%E0%A6%AC%E0%A7%87%E0%A6%A4%E0%A6%BE%E0%A6%B0" \
-            -o hosted.dat -w "HTTP=%{http_code} SIZE=%{size_download} TYPE=%{content_type}\n"
-          head -c 200 hosted.dat; echo
-          echo "===== 1d. Kiwix ZIM range download (expect 206 — the fallback) ====="
-          curl -sS -L -A "$UA" -r 0-1023 \
-            "https://download.kiwix.org/zim/wikisource/wikisource_bn_all_maxi_2026-07.zim" \
-            -o zim.head -w "HTTP=%{http_code} SIZE=%{size_download} TYPE=%{content_type}\n"
-          echo
-          echo "=========================================================="
-          echo "PHASE 1 VERDICT:"
-          echo "  1a/1b = HTTP 200  => API reachable from GA => WSexport Docker viable"
-          echo "  1a/1b = HTTP 403  => API blocked from GA   => use Kiwix ZIM (1d)"
-          echo "=========================================================="
+            "https://ws-export.wmcloud.org/?format=${{ inputs.format }}&lang=bn&page=%E0%A6%AA%E0%A7%82%E0%A6%B0%E0%A7%8D%E0%A6%AC_%E0%A6%AA%E0%A6%BE%E0%A6%95%E0%A6%BF%E0%A6%B8%E0%A7%8D%E0%A6%A4%E0%A6%BE%E0%A6%A8%E0%A7%87_%E0%A6%AC%E0%A7%87%E0%A6%A4%E0%A6%BE%E0%A6%B0" \
+            -o /dev/null -w "WSexport HTTP=%{http_code} TYPE=%{content_type}\n"
 
-      # ──────────────────────────────────────────────────────────────
-      # PHASE 2 — Self-hosted WSexport in Docker (best-effort, diagnostic)
-      # ──────────────────────────────────────────────────────────────
-      - name: Phase 2a — Clone WSexport repo
+      - name: Download EPUBs
         run: |
-          git clone --depth=1 https://github.com/wikimedia/ws-export.git wsexport 2>&1 \
-            || git clone --depth=1 https://gitlab.wikimedia.org/toolforge-repos/wsexport.git wsexport 2>&1
-          cd wsexport
-          echo "===== HEAD ====="; git log --oneline -1
-          echo "===== top-level ====="; ls -la
-          echo "===== docker/ dir ====="; ls -la docker/ 2>/dev/null || echo "(no docker/ dir)"
-          echo "===== docker-compose.yml ====="
-          cat docker/docker-compose.yml 2>/dev/null || cat docker-compose.yml 2>/dev/null || echo "NONE FOUND"
-          echo "===== .env.example ====="
-          cat .env.example 2>/dev/null || cat .env.dist 2>/dev/null || cat .env 2>/dev/null || echo "NONE"
+          UA="BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
+          mkdir -p epubs
+          IFS=',' read -ra TITLES <<< "${{ inputs.books }}"
+          ok=0; fail=0
+          for title in "${TITLES[@]}"; do
+            title="$(echo "$title" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$title" ] && continue
+            echo "===== $title ====="
+            enc="$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1],safe=''))" "$title")"
+            safe="$(echo "$title" | tr ' /' '__')"
+            out="epubs/${safe}.epub"
+            curl -sS -L -A "$UA" \
+              "https://ws-export.wmcloud.org/?format=${{ inputs.format }}&lang=bn&page=$enc" \
+              -o "$out" -w "  HTTP=%{http_code} SIZE=%{size_download} TYPE=%{content_type}\n"
+            # verify EPUB magic (PK zip) + mimetype
+            if head -c 2 "$out" | grep -q "PK" && grep -qaob "mimetypeapplication/epub+zip" "$out" 2>/dev/null; then
+              sz=$(stat -c%s "$out")
+              echo "  -> VALID EPUB ($sz bytes)"
+              # peek at OPF metadata (title/author/license)
+              python3 - "$out" <<'PY'
+              import sys, zipfile, re
+              try:
+                  z = zipfile.ZipFile(sys.argv[1])
+                  opf = [n for n in z.namelist() if n.endswith(".opf")][0]
+                  t = z.read(opf).decode("utf-8","replace")
+                  for tag in ("title","creator","language","rights"):
+                      m = re.search(rf"<dc:{tag}[^>]*>(.*?)</dc:{tag}>", t, re.S)
+                      if m: print(f"    dc:{tag}: {m.group(1).strip()[:80]}")
+              except Exception as e:
+                  print(f"    (metadata peek failed: {e})")
+              PY
+              ok=$((ok+1))
+            else
+              echo "  -> NOT a valid EPUB. First 80 bytes: $(head -c 80 "$out" | tr -d '\0')"
+              fail=$((fail+1))
+            fi
+            sleep 2  # be polite
+          done
+          echo ""
+          echo "===== SUMMARY: $ok valid EPUB(s), $fail failure(s) ====="
+          ls -la epubs/
 
-      - name: Phase 2b — Bring up Docker stack
-        run: |
-          cd wsexport
-          if [ -f docker/docker-compose.yml ]; then FILE="docker/docker-compose.yml";
-          elif [ -f docker-compose.yml ]; then FILE="docker-compose.yml";
-          else echo "ERROR: no compose file found"; exit 1; fi
-          echo "FILE=$FILE" >> "$GITHUB_ENV"
-          docker compose -f "$FILE" up -d --build 2>&1
-          sleep 15
-          echo "===== compose ps ====="; docker compose -f "$FILE" ps
-          echo "===== services ====="; docker compose -f "$FILE" config --services
-
-      - name: Phase 2c — Install deps, migrate, discover CLI
-        run: |
-          cd wsexport
-          SVC=$(docker compose -f "$FILE" config --services | grep -viE '^(db|database|mariadb|mysql|redis|nginx)$' | head -1)
-          echo "SVC=$SVC" >> "$GITHUB_ENV"
-          echo "App service: $SVC"
-          echo "===== composer install ====="
-          docker compose -f "$FILE" exec -T "$SVC" composer install --no-interaction --no-progress 2>&1 || echo "composer install failed"
-          echo "===== DB migrate (best-effort) ====="
-          docker compose -f "$FILE" exec -T "$SVC" ./bin/console doctrine:migrations:migrate --no-interaction 2>&1 || echo "migrate failed (OK if DB optional for CLI)"
-          echo "===== available commands (export-related) ====="
-          docker compose -f "$FILE" exec -T "$SVC" ./bin/console list 2>&1 | grep -iE 'export|book' || docker compose -f "$FILE" exec -T "$SVC" ./bin/console list 2>&1
-          echo "===== app:export --help (shows the REAL option names) ====="
-          docker compose -f "$FILE" exec -T "$SVC" ./bin/console app:export --help 2>&1 || echo "app:export command not found — check 'list' output above"
-
-      - name: Phase 2d — Export book to EPUB
-        run: |
-          cd wsexport
-          mkdir -p output
-          docker compose -f "$FILE" exec -T "$SVC" mkdir -p /tmp/wsexport_out
-          echo "Exporting: ${{ inputs.book_title }} (format: ${{ inputs.format }})"
-          docker compose -f "$FILE" exec -T "$SVC" \
-            ./bin/console app:export --lang bn --title "${{ inputs.book_title }}" --format ${{ inputs.format }} --path /tmp/wsexport_out/ 2>&1 \
-            || echo "EXPORT COMMAND FAILED — check the --help output in Phase 2c for correct option names, fix on next run"
-          echo "===== output inside container ====="
-          docker compose -f "$FILE" exec -T "$SVC" sh -c 'ls -la /tmp/wsexport_out/ 2>/dev/null; find /tmp/wsexport_out -name "*.epub" 2>/dev/null' || true
-          echo "===== copying out ====="
-          docker compose -f "$FILE" cp "$SVC:/tmp/wsexport_out/." ./output/ 2>&1 || echo "cp failed"
-          echo "===== output on runner ====="
-          ls -la output/ || true
-          find output -name "*.epub" -exec ls -la {} \; 2>/dev/null || echo "no epub produced"
-
-      - name: Phase 2e — Upload artifacts
-        if: always()
+      - name: Upload EPUBs
         uses: actions/upload-artifact@v4
         with:
-          name: wsexport-test-output
-          path: wsexport/output/
+          name: bn-wikisource-epubs
+          path: epubs/*.epub
           if-no-files-found: warn
           retention-days: 14
