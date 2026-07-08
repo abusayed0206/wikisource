@@ -38,6 +38,20 @@ jobs:
       - name: Download EPUBs
         run: |
           UA="BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
+          # metadata peeker (heredoc at base level so the delimiter is column-0 in bash)
+          cat > /tmp/meta.py <<'PYEOF'
+          import sys, zipfile, re
+          try:
+              z = zipfile.ZipFile(sys.argv[1])
+              opf = [n for n in z.namelist() if n.endswith(".opf")][0]
+              t = z.read(opf).decode("utf-8", "replace")
+              for tag in ("title", "creator", "language", "rights"):
+                  m = re.search(rf"<dc:{tag}[^>]*>(.*?)</dc:{tag}>", t, re.S)
+                  if m:
+                      print(f"    dc:{tag}: {m.group(1).strip()[:80]}")
+          except Exception as e:
+              print(f"    (metadata peek failed: {e})")
+          PYEOF
           mkdir -p epubs
           IFS=',' read -ra TITLES <<< "${{ inputs.books }}"
           ok=0; fail=0
@@ -51,29 +65,16 @@ jobs:
             curl -sS -L -A "$UA" \
               "https://ws-export.wmcloud.org/?format=${{ inputs.format }}&lang=bn&page=$enc" \
               -o "$out" -w "  HTTP=%{http_code} SIZE=%{size_download} TYPE=%{content_type}\n"
-            # verify EPUB magic (PK zip) + mimetype
             if head -c 2 "$out" | grep -q "PK" && grep -qaob "mimetypeapplication/epub+zip" "$out" 2>/dev/null; then
               sz=$(stat -c%s "$out")
               echo "  -> VALID EPUB ($sz bytes)"
-              # peek at OPF metadata (title/author/license)
-              python3 - "$out" <<'PY'
-              import sys, zipfile, re
-              try:
-                  z = zipfile.ZipFile(sys.argv[1])
-                  opf = [n for n in z.namelist() if n.endswith(".opf")][0]
-                  t = z.read(opf).decode("utf-8","replace")
-                  for tag in ("title","creator","language","rights"):
-                      m = re.search(rf"<dc:{tag}[^>]*>(.*?)</dc:{tag}>", t, re.S)
-                      if m: print(f"    dc:{tag}: {m.group(1).strip()[:80]}")
-              except Exception as e:
-                  print(f"    (metadata peek failed: {e})")
-              PY
+              python3 /tmp/meta.py "$out"
               ok=$((ok+1))
             else
               echo "  -> NOT a valid EPUB. First 80 bytes: $(head -c 80 "$out" | tr -d '\0')"
               fail=$((fail+1))
             fi
-            sleep 2  # be polite
+            sleep 2
           done
           echo ""
           echo "===== SUMMARY: $ok valid EPUB(s), $fail failure(s) ====="
