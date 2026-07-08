@@ -51,12 +51,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: List R2 buckets + current contents (sanity check)
+      - name: Check bucket access (non-fatal)
         run: |
-          echo "=== buckets ==="
-          aws s3 ls --endpoint-url "$EP"
-          echo "=== s3://$BUCKET/ before ==="
-          aws s3 ls "s3://$BUCKET/" --endpoint-url "$EP" || echo "(empty/new)"
+          echo "=== s3://$BUCKET/ contents (before) ==="
+          aws s3 ls "s3://$BUCKET/" --endpoint-url "$EP" 2>&1 || echo "(empty/new or list not permitted — continuing)"
 
       - name: Download release assets
         run: |
