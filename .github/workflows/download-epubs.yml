@@ -15,8 +15,20 @@ on:
         description: 'Max books to download (0 = all ~618)'
         required: false
         default: '0'
+      progress_every:
+        description: 'Print progress every N books (1 = every book, for live monitoring)'
+        required: false
+        default: '1'
+      delay:
+        description: 'Seconds between WSexport downloads (politeness)'
+        required: false
+        default: '1'
   schedule:
     - cron: '0 3 1 * *'  # 1st of every month, 03:00 UTC
+
+# WATCH PROGRESS LIVE: open the run URL in your browser → click the "build" job
+# → the log streams in real time (each book prints a [N/618] line). A markdown
+# summary is also rendered in the run's Summary tab via $GITHUB_STEP_SUMMARY.
 
 permissions:
   contents: write  # required to create releases
@@ -35,8 +47,9 @@ jobs:
       - name: Build catalog + download EPUBs
         env:
           EPUB_LIMIT: ${{ inputs.limit || '0' }}
-          WS_DELAY: '1'
+          WS_DELAY: ${{ inputs.delay || '1' }}
           EPUB_FORMAT: 'epub-3'
+          PROGRESS_EVERY: ${{ inputs.progress_every || '1' }}
         run: python scripts/build_catalog.py
 
       - name: Show manifest

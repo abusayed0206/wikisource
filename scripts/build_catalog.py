@@ -33,6 +33,7 @@ CAT_DIR = OUT / "catalog"
 LIMIT = int(os.environ.get("EPUB_LIMIT", "0"))
 FMT = os.environ.get("EPUB_FORMAT", "epub-3")
 DELAY = float(os.environ.get("WS_DELAY", "1"))
+PROGRESS_EVERY = int(os.environ.get("PROGRESS_EVERY", "1"))  # print progress every N books
 AUTHOR_SUFFIXES = ("_রচিত", "_অনূদিত")  # authored-by / translated-by
 
 
@@ -199,8 +200,8 @@ def main():
             preview = body[:100].decode("utf-8", "replace") if body else "empty"
             failures.append({"pageid": b["pageid"], "title": title, "url": wurl, "error": f"not EPUB: {preview}"})
             print(f"  FAIL [{fail}]: {title} (not EPUB: {preview[:70]})")
-        if (i + 1) % 25 == 0 or i + 1 == len(books):
-            print(f"  progress {i+1}/{len(books)} | ok={ok} fail={fail}")
+        if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(books)):
+            print(f"  [{i+1}/{len(books)}] ok={ok} fail={fail} | last: {title[:40]}")
         time.sleep(DELAY)
 
     manifest = {
@@ -233,6 +234,26 @@ def main():
         print("Top authors:")
         for a, bs in sorted(authors.items(), key=lambda x: -len(x[1]))[:10]:
             print(f"  {a}: {len(bs)} books")
+
+    # GitHub Actions step summary (renders as markdown in the run UI)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("## Bengali Wikisource Catalog Build\n\n")
+            f.write(f"| Metric | Value |\n|---|---|\n")
+            f.write(f"| Books downloaded | {ok} ok, {fail} fail (of {len(books)}) |\n")
+            f.write(f"| Authors | {len(authors)} |\n")
+            f.write(f"| Categories | {len(categories)} |\n")
+            f.write(f"| License | {manifest['license']} |\n")
+            f.write(f"| Generated | {manifest['generated_at']} |\n\n")
+            if authors:
+                f.write("### Top 10 authors\n\n")
+                for a, bs in sorted(authors.items(), key=lambda x: -len(x[1]))[:10]:
+                    f.write(f"- {a} ({len(bs)} books)\n")
+            if failures:
+                f.write(f"\n### Failures ({len(failures)})\n\n")
+                for fl in failures[:20]:
+                    f.write(f"- {fl['title']}: {fl['error'][:60]}\n")
 
 
 if __name__ == "__main__":

@@ -68,10 +68,11 @@ scripts/
   build_catalog.py        The catalog builder (enumerate, fetch, download, emit JSON)
 docs/
   API.md                  JSON API contract + client implementation guide
-RECON.md                  Reconnaissance of the bn.wikisource API (design history)
-ARCHITECTURE.md           Architecture proposal + R2/Pages comparison
-TEST_RESULTS.md           Local API + EPUB generation test results
-WSEXPORT_TEST.md          WSexport block + license + complete-book detection
+  METADATA_ANALYSIS.md    wikisource-header-template metadata findings (author/year/photo)
+  RECON.md                Reconnaissance of the bn.wikisource API (design history)
+  ARCHITECTURE.md         Architecture proposal + R2/Pages comparison
+  TEST_RESULTS.md         Local API + EPUB generation test results
+  WSEXPORT_TEST.md        WSexport block + license + complete-book detection
 ```
 
 ---
@@ -222,11 +223,12 @@ const epubUrl = `https://bdlit.sayed.app/books/${book.file.filename}`;
 
 ## Design history
 
-This project was built through empirical reconnaissance. The research artifacts are preserved:
-- [RECON.md](RECON.md) — bn.wikisource API (endpoints, namespaces, rate limits, Bengali handling). ⚠️ Note: namespace IDs were corrected after live testing (bn.wikisource uses non-standard IDs — Author=100, Index=102, Page=104, Work=110, Translation=114).
-- [ARCHITECTURE.md](ARCHITECTURE.md) — R2 vs Pages sharding analysis, catalog schema, cost model.
-- [TEST_RESULTS.md](TEST_RESULTS.md) — local API + pandoc EPUB generation tests.
-- [WSEXPORT_TEST.md](WSEXPORT_TEST.md) — WSexport 403 investigation, license confirmation, complete-book detection.
+This project was built through empirical reconnaissance. The research artifacts are preserved under `docs/`:
+- [docs/RECON.md](docs/RECON.md) — bn.wikisource API (endpoints, namespaces, rate limits, Bengali handling). ⚠️ Note: namespace IDs were corrected after live testing (bn.wikisource uses non-standard IDs — Author=100, Index=102, Page=104, Work=110, Translation=114).
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — R2 vs Pages sharding analysis, catalog schema, cost model.
+- [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) — local API + pandoc EPUB generation tests.
+- [docs/WSEXPORT_TEST.md](docs/WSEXPORT_TEST.md) — WSexport 403 investigation, license confirmation, complete-book detection.
+- [docs/METADATA_ANALYSIS.md](docs/METADATA_ANALYSIS.md) — `wikisource-header-template` deep dive (author, translator, publish year, author photo, Wikidata IDs).
 
 ## License (code)
 
