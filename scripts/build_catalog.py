@@ -4,29 +4,28 @@
 Pipeline (Action 1):
   1. Enumerate the "ready for readers" category (ns=0 work pages).
   2. Batch-fetch categories per book (extract author from X_রচিত / X_অনূদিত).
-  3. Download each EPUB from the hosted WSexport endpoint.
+  3. Download each EPUB from the hosted WSexport endpoint via curl (urllib is
+     blocked by WSexport's bot filter; curl with the right UA works from GA).
   4. Extract EPUB metadata (dc:title/creator/language/rights).
   5. Emit catalog JSON: manifest.json, index.json, authors.json, categories.json.
 
 Output layout:
   output/epubs/{pageid}.epub
-  output/catalog/manifest.json
-  output/catalog/index.json
-  output/catalog/authors.json
-  output/catalog/categories.json
+  output/catalog/manifest.json | index.json | authors.json | categories.json
 
 Env:
   EPUB_LIMIT   max books to process (0 = all). Default 0.
   EPUB_FORMAT  epub-3 | epub | epub-2. Default epub-3.
   WS_DELAY     seconds between WSexport downloads. Default 1.
 """
-import sys, json, urllib.request, urllib.parse, urllib.error, zipfile, hashlib, re, time, os, io, pathlib
+import sys, json, urllib.request, urllib.parse, zipfile, hashlib, re, time, os, io, pathlib, subprocess, tempfile
 
 sys.stdout.reconfigure(encoding="utf-8")
 
 API = "https://bn.wikisource.org/w/api.php"
 WSEXPORT = "https://ws-export.wmcloud.org/"
-UA = "BnWikisourceCatalog/1.0 (https://github.com/abusayed0206; hello@sayed.app) Python-urllib"
+# This exact UA is proven to work from GitHub Actions (curl). Do not change.
+UA = "BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
 READY_CAT = "বিষয়শ্রেণী:পাঠকের জন্য প্রস্তুত"
 OUT = pathlib.Path("output")
 EPUB_DIR = OUT / "epubs"
@@ -38,6 +37,7 @@ AUTHOR_SUFFIXES = ("_রচিত", "_অনূদিত")  # authored-by / tran
 
 
 def api(params):
+    """MediaWiki Action API call (urllib is fine for bn.wikisource.org API)."""
     p = {**params, "format": "json", "formatversion": "2"}
     url = API + "?" + urllib.parse.urlencode(p)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
@@ -80,7 +80,6 @@ def fetch_categories_batch(titles):
 
 
 def extract_author(cats, epub_creator):
-    """Author from a X_রচিত / X_অনূদিত category, else EPUB dc:creator."""
     for c in cats:
         for suf in AUTHOR_SUFFIXES:
             if c.endswith(suf):
@@ -99,16 +98,26 @@ def author_source(cats, epub_creator):
 
 
 def download_epub(title):
+    """Download EPUB via curl (urllib is blocked by WSexport). Returns (body, url, err)."""
     enc = urllib.parse.quote(title, safe="")
-    url = WSEXPORT + "?" + urllib.parse.urlencode({"format": FMT, "lang": "bn", "page": title})
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    url = f"{WSEXPORT}?format={FMT}&lang=bn&page={enc}"
+    fd, tmp = tempfile.mkstemp(suffix=".epub")
+    os.close(fd)
     try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            return r.read(), url, None
-    except urllib.error.HTTPError as e:
-        return None, url, f"HTTP {e.code}"
+        r = subprocess.run(
+            ["curl", "-sS", "-L", "-A", UA, "--max-time", "180", "-o", tmp, url],
+            capture_output=True, timeout=200)
+        body = pathlib.Path(tmp).read_bytes() if os.path.exists(tmp) else b""
+        if r.returncode != 0:
+            return b"", url, f"curl rc={r.returncode}: {r.stderr.decode('utf-8','replace')[:120]}"
+        return body, url, None
     except Exception as e:
-        return None, url, repr(e)
+        return b"", url, repr(e)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def epub_meta(body):
@@ -147,14 +156,18 @@ def main():
         print(f"  categories {i+len(batch)}/{len(titles)}")
         time.sleep(0.5)
 
-    print(f"=== Downloading EPUBs from WSexport (format={FMT}, delay={DELAY}s) ===")
+    print(f"=== Downloading EPUBs from WSexport via curl (format={FMT}, delay={DELAY}s) ===")
     index, authors, categories, failures = [], {}, {}, []
     ok = fail = 0
     for i, b in enumerate(books):
         title = b["title"]
         fn = f"{b['pageid']}.epub"
         body, wurl, err = download_epub(title)
-        if body and body[:2] == b"PK" and b"mimetypeapplication/epub+zip" in body[:100]:
+        if err:
+            fail += 1
+            failures.append({"pageid": b["pageid"], "title": title, "url": wurl, "error": err})
+            print(f"  FAIL [{fail}]: {title} ({err})")
+        elif body[:2] == b"PK" and b"mimetypeapplication/epub+zip" in body[:100]:
             sha = hashlib.sha256(body).hexdigest()
             (EPUB_DIR / fn).write_bytes(body)
             em = epub_meta(body)
@@ -178,8 +191,9 @@ def main():
             ok += 1
         else:
             fail += 1
-            failures.append({"pageid": b["pageid"], "title": title, "url": wurl, "error": err or "not an EPUB"})
-            print(f"  FAIL [{fail}]: {title} ({err})")
+            preview = body[:100].decode("utf-8", "replace") if body else "empty"
+            failures.append({"pageid": b["pageid"], "title": title, "url": wurl, "error": f"not EPUB: {preview}"})
+            print(f"  FAIL [{fail}]: {title} (not EPUB: {preview[:70]})")
         if (i + 1) % 25 == 0 or i + 1 == len(books):
             print(f"  progress {i+1}/{len(books)} | ok={ok} fail={fail}")
         time.sleep(DELAY)
