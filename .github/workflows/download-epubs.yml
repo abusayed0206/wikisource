@@ -1,0 +1,66 @@
+name: Download EPUBs + Build Catalog
+
+# ACTION 1 (producer) — disconnected from Action 2.
+# Enumerates "ready for readers" books, downloads complete EPUBs from the hosted
+# WSexport endpoint (works from GA, confirmed), builds the catalog JSON
+# (authors, categories, metadata), and publishes a GitHub release with the assets.
+# Action 2 (deploy-cloudflare.yml) reacts to the release — they do not call each other.
+#
+# Triggers: manual (with optional limit for testing) + monthly schedule.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Max books to download (0 = all ~618)'
+        required: false
+        default: '0'
+  schedule:
+    - cron: '0 3 1 * *'  # 1st of every month, 03:00 UTC
+
+permissions:
+  contents: write  # required to create releases
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build catalog + download EPUBs
+        env:
+          EPUB_LIMIT: ${{ inputs.limit || '0' }}
+          WS_DELAY: '1'
+          EPUB_FORMAT: 'epub-3'
+        run: python scripts/build_catalog.py
+
+      - name: Show manifest
+        run: cat output/catalog/manifest.json
+
+      - name: Archive EPUBs
+        run: |
+          tar -cf output/epubs.tar -C output/epubs .
+          echo "=== release assets ==="
+          ls -la output/ output/catalog/
+          du -sh output/epubs.tar
+
+      - name: Create GitHub release
+        run: |
+          TAG="epubs-$(date -u +%Y-%m-%d)"
+          gh release create "$TAG" \
+            output/epubs.tar \
+            output/catalog/manifest.json \
+            output/catalog/index.json \
+            output/catalog/authors.json \
+            output/catalog/categories.json \
+            --title "Bengali Wikisource EPUBs $TAG" \
+            --notes-file output/catalog/manifest.json \
+            --latest
+          echo "Release created: $TAG"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
