@@ -58,11 +58,13 @@ jobs:
 
       - name: Download release assets
         run: |
-          mkdir -p deploy/epubs
+          mkdir -p deploy/epubs deploy/authors
           gh release download "${{ steps.tag.outputs.tag }}" --dir deploy --clobber \
             --pattern '*.tar' --pattern '*.json'
           tar -xf deploy/epubs.tar -C deploy/epubs
+          tar -xf deploy/authors.tar -C deploy/authors
           echo "EPUB count: $(find deploy/epubs -name '*.epub' | wc -l)"
+          echo "Author count: $(find deploy/authors -name '*.jpg' | wc -l)"
           ls -la deploy/
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -82,6 +84,14 @@ jobs:
             --content-type "application/epub+zip" --cache-control "public, max-age=86400" --no-progress
           echo "=== s3://$BUCKET/books/ after ==="
           aws s3 ls "s3://$BUCKET/books/" --endpoint-url "$EP"
+
+      - name: Upload Author Photos to R2
+        run: |
+          aws s3 cp deploy/authors/ "s3://$BUCKET/authors/" --recursive --endpoint-url "$EP" \
+            --exclude "*" --include "*.jpg" \
+            --content-type "image/jpeg" --cache-control "public, max-age=86400" --no-progress
+          echo "=== s3://$BUCKET/authors/ after ==="
+          aws s3 ls "s3://$BUCKET/authors/" --endpoint-url "$EP"
 
       - name: Verify public access via custom domain
         run: |

@@ -3,7 +3,7 @@
 The Bengali Wikisource catalog is a set of **static JSON files + static EPUB files** served over HTTPS from Cloudflare R2. No authentication, no dynamic backend, no rate limits. Any HTTP client can consume it.
 
 - **Base URL:** `https://bdlit.sayed.app`
-- **Content-Type:** `application/json` (catalog), `application/epub+zip` (books)
+- **Content-Type:** `application/json` (catalog), `application/epub+zip` (books), `image/jpeg` (author photos)
 - **Caching:** `Cache-Control: public, max-age=86400` (revalidate daily). ETag supported.
 - **Encoding:** UTF-8. Bengali script throughout.
 
@@ -15,20 +15,22 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 |---|---|---|
 | GET | `/catalog/manifest.json` | Catalog metadata + counts |
 | GET | `/catalog/index.json` | All books (array) |
-| GET | `/catalog/authors.json` | Author → books mapping |
+| GET | `/catalog/authors.json` | Author → books mapping and metadata |
 | GET | `/catalog/categories.json` | Category → books mapping |
 | GET | `/books/{pageid}.epub` | One complete EPUB file |
+| GET | `/authors/{author_id}.jpg` | Author photo |
 
 `{pageid}` is the stable MediaWiki page ID (an integer), found in each book's `file.filename` (without the `.epub` extension) or `pageid` field.
+`{author_id}` is the Wikidata ID of the author, found in `authors.json`.
 
 ---
 
-## 2. Schemas
+## 2. Schemas (Version 2)
 
 ### `manifest.json` (entry point — fetch first)
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generated_at": "2026-07-08T19:24:38Z",
   "source": "bn.wikisource.org 'ready for readers' via ws-export.wmcloud.org",
   "book_count": 618,
@@ -43,7 +45,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 ```
 | Field | Type | Notes |
 |---|---|---|
-| `schema_version` | int | Bump if the schema changes; clients should check. |
+| `schema_version` | int | Currently `2`. Bump if the schema changes; clients should check. |
 | `generated_at` | string | ISO 8601 UTC — compare to detect updates. |
 | `book_count` | int | Number of books in `index.json`. |
 | `downloaded_ok` / `downloaded_fail` | int | Download success/failure counts. |
@@ -56,10 +58,14 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 {
   "books": [
     {
+      "id": "868164",
       "pageid": 868164,
       "title": "৮০ দিনে ভূপ্রদক্ষিণ",
+      "author_id": "Q7241",
       "author": "জুল ভার্ন",
-      "author_source": "category",
+      "translator": "রাজেন্দ্রলাল আচার্য",
+      "role": "original",
+      "publish_year": "১৯১৩",
       "categories": [
         "অনুবাদ সাহিত্য",
         "উপন্যাস",
@@ -72,6 +78,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
       ],
       "source_url": "https://bn.wikisource.org/wiki/৮০_দিনে_ভূপ্রদক্ষিণ",
       "license": "Creative Commons BY-SA 3.0",
+      "wikidata_id": "Q120441744",
       "file": {
         "format": "epub",
         "filename": "868164.epub",
@@ -85,24 +92,33 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 ```
 | Field | Type | Notes |
 |---|---|---|
-| `pageid` | int | Stable primary key. Survives renames. |
+| `id` / `pageid` | string / int | Stable primary key. Survives renames. |
 | `title` | string | Bengali display title. |
-| `author` | string\|null | From `X রচিত`/`X অনূদিত` category, else EPUB `dc:creator`. `null` if unknown. |
-| `author_source` | `"category"`\|`"epub"`\|null | Where the author was resolved. |
-| `categories` | string[] | Wikisource categories — rich metadata: genre (`উপন্যাস`=novel), author (`জুল ভার্ন রচিত`), license status (`পাবলিক ডোমেইন`), publication year (`১৯১৩ খ্রিস্টাব্দে প্রকাশিত`), literature type (`বাংলা সাহিত্য`). |
+| `author_id` | string\|null | The author's unique Wikidata ID. |
+| `author` | string\|null | Author name extracted from the book header or EPUB. `null` if unknown. |
+| `translator` | string\|null | Translator name (if applicable). |
+| `role` | string | Either `"original"` or `"translator"`. |
+| `publish_year` | string\|null | Original publication year (often in Bengali numerals). |
+| `categories` | string[] | Cleaned Wikisource categories. |
 | `source_url` | string | Canonical Wikisource page (for attribution). |
 | `license` | string | `Creative Commons BY-SA 3.0`. |
+| `wikidata_id` | string\|null | The Wikidata item ID of the book. |
 | `file.filename` | string | `{pageid}.epub` — append to `/books/` for the URL. |
 | `file.size_bytes` | int | EPUB size (84 KB – 1.8 MB typical). |
 | `file.sha256` | string | Content hash — verify integrity + detect changes. |
-| `file.wsexport_url` | string | The original WSexport URL (provenance). |
 
 ### `authors.json`
 ```json
 {
   "authors": [
-    { "name": "জুল ভার্ন", "books": ["৮০ দিনে ভূপ্রদক্ষিণ"] },
-    { "name": "রবীন্দ্রনাথ ঠাকুর", "books": ["গীতাঞ্জলি", "কণিকা", "..."] }
+    {
+      "id": "Q7241",
+      "name": "জুল ভার্ন",
+      "wikidata_id": "Q7241",
+      "author_page": "https://bn.wikisource.org/wiki/লেখক:জুল_ভার্ন",
+      "photo": "authors/Q7241.jpg",
+      "book_ids": ["868164"]
+    }
   ]
 }
 ```
@@ -111,8 +127,10 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 ```json
 {
   "categories": [
-    { "name": "উপন্যাস", "books": ["৮০ দিনে ভূপ্রদক্ষিণ", "১৫১৩ সাল", "..."] },
-    { "name": "রবীন্দ্রনাথ ঠাকুর রচিত", "books": ["গীতাঞ্জলি", "..."] }
+    {
+      "name": "উপন্যাস",
+      "book_ids": ["868164", "123456"]
+    }
   ]
 }
 ```
@@ -129,7 +147,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 
 2. SYNC (only if manifest changed)
    GET /catalog/index.json       → books[]
-   GET /catalog/authors.json     → author → books
+   GET /catalog/authors.json     → authors (with photos)
    GET /catalog/categories.json  → category → books
    build in-memory indices:
      books_by_pageid, books_by_author, books_by_category, title search
@@ -162,48 +180,10 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 - Bengali font: bundle **Noto Sans Bengali** (SIL OFL) and inject into the EPUB's CSS at render time (the EPUBs don't embed fonts).
 - HTTP: `fetch` (Electron/Tauri) or the platform HTTP client.
 
-**Bootstrap + sync (TypeScript):**
-```ts
-const BASE = 'https://bdlit.sayed.app';
-const cacheDir = app.getPath('userData') + '/bnws';
-
-async function sync() {
-  const manifest = await fetch(`${BASE}/catalog/manifest.json`).then(r => r.json());
-  const cached = readJson(`${cacheDir}/manifest.json`);
-  if (cached?.generated_at === manifest.generated_at) return; // up to date
-
-  const [index, authors, categories] = await Promise.all([
-    fetch(`${BASE}/catalog/index.json`).then(r => r.json()),
-    fetch(`${BASE}/catalog/authors.json`).then(r => r.json()),
-    fetch(`${BASE}/catalog/categories.json`).then(r => r.json()),
-  ]);
-  writeJson(`${cacheDir}/manifest.json`, manifest);
-  writeJson(`${cacheDir}/index.json`, index);
-  writeJson(`${cacheDir}/authors.json`, authors);
-  writeJson(`${cacheDir}/categories.json`, categories);
-  // rebuild in-memory indices from index.books
-}
-
-async function openBook(pageid: number) {
-  const index = readJson(`${cacheDir}/index.json`);
-  const book = index.books.find(b => b.pageid === pageid);
-  const localPath = `${cacheDir}/epubs/${book.file.filename}`;
-  if (!exists(localPath) || sha256(localPath) !== book.file.sha256) {
-    const buf = await fetch(`${BASE}/books/${book.file.filename}`).then(r => r.arrayBuffer());
-    writeBytes(localPath, buf);
-    if (sha256(localPath) !== book.file.sha256) throw new Error('integrity check failed');
-  }
-  renderEpub(localPath); // epub.js + Noto Sans Bengali
-}
-```
-
 **Caching strategy:**
 - Catalog JSON: cache indefinitely; re-fetch `manifest.json` on launch (or daily TTL) to detect updates. Only re-fetch the 3 data files if `generated_at` changed.
 - EPUBs: cache by `pageid`; re-download only when `sha256` in the catalog differs from the cached file's hash. This is content-addressed dedup — unchanged books are never re-downloaded.
-- Conditional requests: R2 returns `ETag`; use `If-None-Match` for 304s (a 304 still counts as an R2 read, so prefer the `generated_at`/`sha256` approach above to avoid unnecessary requests).
-
-### Mobile app (iOS/Android)
-Same flow. Cache EPUBs in app documents directory. For large catalogs, lazy-load `index.json` (it's ~300 KB for 618 books — fine to load fully). Use a native EPUB renderer or a WebView with epub.js.
+- Conditional requests: R2 returns `ETag`; use `If-None-Match` for 304s.
 
 ### Web app (browser)
 ```html
@@ -218,9 +198,6 @@ rendition.display();
 </script>
 ```
 R2 serves with permissive CORS (no `Access-Control-Allow-Origin` restriction on public buckets via custom domain), so browser fetches work directly.
-
-### Static site (build-time catalog)
-Generate a browseable HTML catalog from `index.json` at build time (e.g. with a static site generator). Link each entry to the EPUB on R2. No client JS needed.
 
 ---
 
@@ -254,10 +231,9 @@ curl https://bdlit.sayed.app/catalog/manifest.json
 
 # all books, pretty
 curl -s https://bdlit.sayed.app/catalog/index.json | jq '.books | length'        # 618
-curl -s https://bdlit.sayed.app/catalog/index.json | jq '.books[0]'
 
-# books by an author
-curl -s https://bdlit.sayed.app/catalog/authors.json | jq '.authors[] | select(.name=="রবীন্দ্রনাথ ঠাকুর")'
+# authors and photos
+curl -s https://bdlit.sayed.app/catalog/authors.json | jq '.authors[] | select(.name=="জুল ভার্ন")'
 
 # books in a category
 curl -s https://bdlit.sayed.app/catalog/categories.json | jq '.categories[] | select(.name=="উপন্যাস")'
@@ -265,18 +241,6 @@ curl -s https://bdlit.sayed.app/catalog/categories.json | jq '.categories[] | se
 # download one EPUB + verify integrity
 curl -o 868164.epub https://bdlit.sayed.app/books/868164.epub
 shasum -a 256 868164.epub   # compare to index.json file.sha256
-```
-
-```python
-import urllib.request, json, hashlib
-BASE = "https://bdlit.sayed.app"
-def get(p): return json.loads(urllib.request.urlopen(f"{BASE}/{p}").read())
-manifest = get("catalog/manifest.json")
-books = get("catalog/index.json")["books"]
-book = next(b for b in books if b["pageid"] == 868164)
-epub = urllib.request.urlopen(f"{BASE}/books/{book['file']['filename']}").read()
-assert hashlib.sha256(epub).hexdigest() == book["file"]["sha256"], "integrity check failed"
-open("book.epub","wb").write(epub)
 ```
 
 ---

@@ -44,6 +44,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install dependencies
+        run: pip install beautifulsoup4
+
       - name: Build catalog + download EPUBs
         env:
           EPUB_LIMIT: ${{ inputs.limit || '0' }}
@@ -55,18 +58,20 @@ jobs:
       - name: Show manifest
         run: cat output/catalog/manifest.json
 
-      - name: Archive EPUBs
+      - name: Archive EPUBs and Authors
         run: |
           tar -cf output/epubs.tar -C output/epubs .
+          tar -cf output/authors.tar -C output/authors .
           echo "=== release assets ==="
           ls -la output/ output/catalog/
-          du -sh output/epubs.tar
+          du -sh output/epubs.tar output/authors.tar
 
       - name: Create GitHub release
         run: |
           TAG="epubs-$(date -u +%Y-%m-%d)"
           gh release create "$TAG" \
             output/epubs.tar \
+            output/authors.tar \
             output/catalog/manifest.json \
             output/catalog/index.json \
             output/catalog/authors.json \

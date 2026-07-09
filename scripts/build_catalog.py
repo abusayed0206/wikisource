@@ -1,53 +1,42 @@
 #!/usr/bin/env python3
-"""Build the Bengali Wikisource EPUB catalog.
+"""Build the Bengali Wikisource EPUB catalog (v2 schema).
 
 Pipeline (Action 1):
-  1. Enumerate the "ready for readers" category (ns=0 work pages).
-  2. Batch-fetch categories per book (extract author from X_রচিত / X_অনূদিত).
-  3. Download each EPUB from the hosted WSexport endpoint via curl (urllib is
-     blocked by WSexport's bot filter; curl with the right UA works from GA).
-  4. Extract EPUB metadata (dc:title/creator/language/rights).
-  5. Emit catalog JSON: manifest.json, index.json, authors.json, categories.json.
-
-Output layout:
-  output/epubs/{pageid}.epub
-  output/catalog/manifest.json | index.json | authors.json | categories.json
-
-Env:
-  EPUB_LIMIT   max books to process (0 = all). Default 0.
-  EPUB_FORMAT  epub-3 | epub | epub-2. Default epub-3.
-  WS_DELAY     seconds between WSexport downloads. Default 1.
+  1. Enumerate the "ready for readers" category.
+  2. For each book, use `action=parse` to get categories, properties, and HTML.
+  3. Scrape structured data (author, year, photo, wikidata) from `wikisource-header-template`.
+  4. Download author photos to `output/authors/`.
+  5. Download each EPUB from WSexport via curl.
+  6. Emit v2 catalog JSONs.
 """
 import sys, json, urllib.request, urllib.parse, zipfile, hashlib, re, time, os, io, pathlib, subprocess, tempfile
+from bs4 import BeautifulSoup
 
 sys.stdout.reconfigure(encoding="utf-8")
 
 API = "https://bn.wikisource.org/w/api.php"
 WSEXPORT = "https://ws-export.wmcloud.org/"
-# This exact UA is proven to work from GitHub Actions (curl). Do not change.
 UA = "BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
 READY_CAT = "বিষয়শ্রেণী:পাঠকের জন্য প্রস্তুত"
+
 OUT = pathlib.Path("output")
 EPUB_DIR = OUT / "epubs"
 CAT_DIR = OUT / "catalog"
+AUTHORS_DIR = OUT / "authors"
+
 LIMIT = int(os.environ.get("EPUB_LIMIT", "0"))
 FMT = os.environ.get("EPUB_FORMAT", "epub-3")
 DELAY = float(os.environ.get("WS_DELAY", "1"))
-PROGRESS_EVERY = int(os.environ.get("PROGRESS_EVERY", "1"))  # print progress every N books
-AUTHOR_SUFFIXES = ("_রচিত", "_অনূদিত")  # authored-by / translated-by
-
+PROGRESS_EVERY = int(os.environ.get("PROGRESS_EVERY", "1"))
 
 def api(params):
-    """MediaWiki Action API call via POST (avoids HTTP 414 on batched titles)."""
     p = {**params, "format": "json", "formatversion": "2"}
     data = urllib.parse.urlencode(p).encode("utf-8")
     req = urllib.request.Request(API, data=data, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode("utf-8"))
 
-
 def enumerate_ready():
-    """All ns=0 'ready for readers' work pages: [{pageid, title}]."""
     books, cont = [], {}
     while True:
         params = {"action": "query", "list": "categorymembers", "cmtitle": READY_CAT,
@@ -63,48 +52,99 @@ def enumerate_ready():
         time.sleep(0.5)
     return books
 
+def parse_book(title):
+    try:
+        data = api({"action": "parse", "page": title, "prop": "text|categories|properties"})
+        return data.get("parse", {})
+    except Exception as e:
+        print(f"Error parsing {title}: {e}")
+        return {}
 
-def fetch_categories_batch(titles):
-    """Categories for up to 50 titles. Returns {title: [cat names (no prefix)]}."""
-    data = api({"action": "query", "prop": "categories", "cllimit": "max",
-                "clshow": "!hidden", "titles": "|".join(titles)})
-    out = {}
-    for pg in data.get("query", {}).get("pages", []):
-        t = pg.get("title")
-        cats = []
-        for c in pg.get("categories", []):
-            ct = c.get("title", "")
-            if ":" in ct:
-                cats.append(ct.split(":", 1)[1])
-        out[t] = cats
-    return out
+def extract_metadata(parse_data):
+    meta = {
+        "author": None, "author_id": None, "author_page": None, "role": "original",
+        "translator": None, "translator_id": None, 
+        "publish_year": None, "wikidata_id": None, "photo_url": None, "categories": []
+    }
+    
+    # Categories (filter hidden)
+    for c in parse_data.get("categories", []):
+        if not c.get("hidden"):
+            meta["categories"].append(c["category"].replace("_", " "))
+            
+    # Properties (wikidata)
+    props = parse_data.get("properties", {})
+    if isinstance(props, dict):
+        meta["wikidata_id"] = props.get("wikibase_item")
+    elif isinstance(props, list):
+        for p in props:
+            if isinstance(p, dict) and p.get("name") == "wikibase_item":
+                meta["wikidata_id"] = p.get("*")
+            
+    # HTML Parsing
+    html = parse_data.get("text", "")
+    if html:
+        soup = BeautifulSoup(html, "html.parser")
+        header = soup.find("div", class_="wikisource-header-template")
+        if header:
+            # Wikidata id (fallback)
+            if not meta["wikidata_id"] and header.get("itemid"):
+                meta["wikidata_id"] = header["itemid"].split("/")[-1]
+                
+            # Author
+            author_span = header.find("span", itemprop="author")
+            if author_span:
+                a_tag = author_span.find("a")
+                if a_tag:
+                    meta["author"] = a_tag.get_text(strip=True)
+                    meta["author_page"] = "https://bn.wikisource.org" + a_tag.get("href", "")
+                if author_span.get("itemid"):
+                    meta["author_id"] = author_span["itemid"].split("/")[-1]
+                    
+            # Translator
+            translator_span = header.find("span", itemprop="translator")
+            if translator_span:
+                a_tag = translator_span.find("a")
+                if a_tag:
+                    meta["translator"] = a_tag.get_text(strip=True)
+                if translator_span.get("itemid"):
+                    meta["translator_id"] = translator_span["itemid"].split("/")[-1]
+                    
+            # Publish year
+            time_tag = header.find("time", itemprop="datePublished")
+            if time_tag:
+                meta["publish_year"] = time_tag.get_text(strip=True)
+                
+            # Photo
+            photo_span = header.find("span", class_="photo")
+            if photo_span:
+                img = photo_span.find("img")
+                if img and img.get("src"):
+                    # ensure absolute url, strip query params
+                    src = img["src"]
+                    if src.startswith("//"): src = "https:" + src
+                    src = src.split("?")[0]
+                    meta["photo_url"] = src
+                    
+            # Check if role is translator
+            if not meta["author"] and meta["translator"]:
+                meta["author"] = meta["translator"]
+                meta["author_id"] = meta["translator_id"]
+                meta["role"] = "translator"
+                
+    return meta
 
-
-def extract_author(cats, epub_creator):
-    # API returns category names with spaces (e.g. "জুল ভার্ন রচিত"); normalize to
-    # underscores so the "_রচিত"/"_অনূদিত" suffix check matches.
-    for c in cats:
-        cu = c.replace(" ", "_")
-        for suf in AUTHOR_SUFFIXES:
-            if cu.endswith(suf):
-                name = cu[:-len(suf)].replace("_", " ").strip()
-                if name and name != "অজ্ঞাত লেখক":  # "unknown author" is not a real author
-                    return name
-    if epub_creator and epub_creator != "অজ্ঞাত লেখক":
-        return epub_creator
-    return None
-
-
-def author_source(cats, epub_creator):
-    if any(c.replace(" ", "_").endswith(AUTHOR_SUFFIXES) for c in cats):
-        return "category"
-    if epub_creator and epub_creator != "অজ্ঞাত লেখক":
-        return "epub"
-    return None
-
+def download_photo(url, filename):
+    filepath = AUTHORS_DIR / filename
+    if filepath.exists() or not url: return
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            filepath.write_bytes(r.read())
+    except Exception as e:
+        print(f"Failed to download photo {url}: {e}")
 
 def download_epub(title):
-    """Download EPUB via curl (urllib is blocked by WSexport). Returns (body, url, err)."""
     enc = urllib.parse.quote(title, safe="")
     url = f"{WSEXPORT}?format={FMT}&lang=bn&page={enc}"
     fd, tmp = tempfile.mkstemp(suffix=".epub")
@@ -125,7 +165,6 @@ def download_epub(title):
         except OSError:
             pass
 
-
 def epub_meta(body):
     m = {}
     try:
@@ -141,10 +180,10 @@ def epub_meta(body):
         pass
     return m
 
-
 def main():
     EPUB_DIR.mkdir(parents=True, exist_ok=True)
     CAT_DIR.mkdir(parents=True, exist_ok=True)
+    AUTHORS_DIR.mkdir(parents=True, exist_ok=True)
 
     print("=== Enumerating 'ready for readers' books ===")
     books = enumerate_ready()
@@ -153,108 +192,143 @@ def main():
         books = books[:LIMIT]
         print(f"EPUB_LIMIT={LIMIT} -> processing {len(books)} books")
 
-    print("=== Fetching categories (batches of 50) ===")
-    cat_map = {}
-    titles = [b["title"] for b in books]
-    for i in range(0, len(titles), 50):
-        batch = titles[i:i+50]
-        cat_map.update(fetch_categories_batch(batch))
-        print(f"  categories {i+len(batch)}/{len(titles)}")
-        time.sleep(0.5)
-
-    print(f"=== Downloading EPUBs from WSexport via curl (format={FMT}, delay={DELAY}s) ===")
-    index, authors, categories, failures = [], {}, {}, []
+    print(f"=== Processing {len(books)} books (parse + epub + photo) ===")
+    index, authors_map, categories_map, failures = [], {}, {}, []
     ok = fail = 0
+    
     for i, b in enumerate(books):
         title = b["title"]
-        fn = f"{b['pageid']}.epub"
+        pageid = b["pageid"]
+        fn = f"{pageid}.epub"
+        
+        # 1. Parse API
+        parse_data = parse_book(title)
+        meta = extract_metadata(parse_data)
+        
+        # 2. Download EPUB
         body, wurl, err = download_epub(title)
         if err:
             fail += 1
-            failures.append({"pageid": b["pageid"], "title": title, "url": wurl, "error": err})
+            failures.append({"pageid": pageid, "title": title, "url": wurl, "error": err})
             print(f"  FAIL [{fail}]: {title} ({err})")
-        elif body[:2] == b"PK" and b"mimetypeapplication/epub+zip" in body[:100]:
-            sha = hashlib.sha256(body).hexdigest()
-            (EPUB_DIR / fn).write_bytes(body)
-            em = epub_meta(body)
-            cats = cat_map.get(title, [])
-            author = extract_author(cats, em.get("creator"))
-            index.append({
-                "pageid": b["pageid"],
-                "title": title,
-                "author": author,
-                "author_source": author_source(cats, em.get("creator")),
-                "categories": cats,
-                "source_url": f"https://bn.wikisource.org/wiki/{title.replace(' ', '_')}",
-                "license": em.get("rights"),
-                "file": {"format": "epub", "filename": fn, "size_bytes": len(body),
-                         "sha256": sha, "wsexport_url": wurl},
-            })
-            if author:
-                authors.setdefault(author, []).append(title)
-            for c in cats:
-                categories.setdefault(c, []).append(title)
-            ok += 1
-        else:
+            continue
+            
+        if not (body[:2] == b"PK" and b"mimetypeapplication/epub+zip" in body[:100]):
             fail += 1
             preview = body[:100].decode("utf-8", "replace") if body else "empty"
-            failures.append({"pageid": b["pageid"], "title": title, "url": wurl, "error": f"not EPUB: {preview}"})
-            print(f"  FAIL [{fail}]: {title} (not EPUB: {preview[:70]})")
+            failures.append({"pageid": pageid, "title": title, "url": wurl, "error": f"not EPUB: {preview}"})
+            print(f"  FAIL [{fail}]: {title} (not EPUB)")
+            continue
+
+        sha = hashlib.sha256(body).hexdigest()
+        (EPUB_DIR / fn).write_bytes(body)
+        em = epub_meta(body)
+        
+        # Use fallback if beautifulsoup didn't find author
+        if not meta["author"]:
+            meta["author"] = em.get("creator")
+            meta["author_id"] = "unknown"
+            
+        # 3. Download Author Photo
+        photo_file = None
+        if meta["author_id"] and meta["photo_url"]:
+            photo_file = f"authors/{meta['author_id']}.jpg"
+            download_photo(meta["photo_url"], f"{meta['author_id']}.jpg")
+            
+        # 4. Construct v2 schema book record
+        book_record = {
+            "id": str(pageid),
+            "pageid": pageid,
+            "title": title,
+            "author_id": meta["author_id"],
+            "author": meta["author"],
+            "translator": meta["translator"],
+            "role": meta["role"],
+            "publish_year": meta["publish_year"],
+            "categories": meta["categories"],
+            "source_url": f"https://bn.wikisource.org/wiki/{title.replace(' ', '_')}",
+            "license": em.get("rights"),
+            "wikidata_id": meta["wikidata_id"],
+            "file": {
+                "format": "epub", "filename": fn, "size_bytes": len(body),
+                "sha256": sha, "wsexport_url": wurl
+            }
+        }
+        index.append(book_record)
+        
+        # Populate authors map
+        if meta["author"]:
+            aid = meta["author_id"] or meta["author"]
+            if aid not in authors_map:
+                authors_map[aid] = {
+                    "id": meta["author_id"] if meta["author_id"] != "unknown" else None,
+                    "name": meta["author"],
+                    "wikidata_id": meta["author_id"] if (meta["author_id"] and meta["author_id"].startswith("Q")) else None,
+                    "author_page": meta["author_page"],
+                    "photo": photo_file,
+                    "book_ids": []
+                }
+            if str(pageid) not in authors_map[aid]["book_ids"]:
+                authors_map[aid]["book_ids"].append(str(pageid))
+            
+        # Populate categories map
+        for c in meta["categories"]:
+            if c not in categories_map:
+                categories_map[c] = {"name": c, "book_ids": []}
+            if str(pageid) not in categories_map[c]["book_ids"]:
+                categories_map[c]["book_ids"].append(str(pageid))
+            
+        ok += 1
         if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(books)):
             print(f"  [{i+1}/{len(books)}] ok={ok} fail={fail} | last: {title[:40]}")
         time.sleep(DELAY)
 
+    # Output v2 catalogs
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "source": "bn.wikisource.org 'ready for readers' via ws-export.wmcloud.org",
         "book_count": len(index),
         "downloaded_ok": ok,
         "downloaded_fail": fail,
-        "author_count": len(authors),
-        "category_count": len(categories),
+        "author_count": len(authors_map),
+        "category_count": len(categories_map),
         "license": index[0]["license"] if index else None,
         "epub_format": FMT,
         "failures": failures,
     }
+    
     (CAT_DIR / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     (CAT_DIR / "index.json").write_text(json.dumps({"books": index}, ensure_ascii=False, indent=2), encoding="utf-8")
-    (CAT_DIR / "authors.json").write_text(
-        json.dumps({"authors": [{"name": k, "books": v} for k, v in sorted(authors.items())]},
-                   ensure_ascii=False, indent=2), encoding="utf-8")
-    (CAT_DIR / "categories.json").write_text(
-        json.dumps({"categories": [{"name": k, "books": v} for k, v in sorted(categories.items())]},
-                   ensure_ascii=False, indent=2), encoding="utf-8")
+    
+    authors_list = list(authors_map.values())
+    authors_list.sort(key=lambda x: x["name"] or "")
+    (CAT_DIR / "authors.json").write_text(json.dumps({"authors": authors_list}, ensure_ascii=False, indent=2), encoding="utf-8")
+    
+    categories_list = list(categories_map.values())
+    categories_list.sort(key=lambda x: x["name"])
+    (CAT_DIR / "categories.json").write_text(json.dumps({"categories": categories_list}, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"\n=== DONE ===")
-    print(f"EPUBs: {ok} ok, {fail} fail | authors: {len(authors)} | categories: {len(categories)}")
+    print(f"EPUBs: {ok} ok, {fail} fail | authors: {len(authors_map)} | categories: {len(categories_map)}")
     print(f"Catalog -> {CAT_DIR}/  (manifest.json, index.json, authors.json, categories.json)")
     print(f"EPUBs   -> {EPUB_DIR}/")
-    if authors:
-        print("Top authors:")
-        for a, bs in sorted(authors.items(), key=lambda x: -len(x[1]))[:10]:
-            print(f"  {a}: {len(bs)} books")
+    print(f"Photos  -> {AUTHORS_DIR}/")
 
-    # GitHub Actions step summary (renders as markdown in the run UI)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write("## Bengali Wikisource Catalog Build\n\n")
+            f.write("## Bengali Wikisource Catalog Build (v2)\n\n")
             f.write(f"| Metric | Value |\n|---|---|\n")
             f.write(f"| Books downloaded | {ok} ok, {fail} fail (of {len(books)}) |\n")
-            f.write(f"| Authors | {len(authors)} |\n")
-            f.write(f"| Categories | {len(categories)} |\n")
+            f.write(f"| Authors | {len(authors_map)} |\n")
+            f.write(f"| Categories | {len(categories_map)} |\n")
             f.write(f"| License | {manifest['license']} |\n")
             f.write(f"| Generated | {manifest['generated_at']} |\n\n")
-            if authors:
-                f.write("### Top 10 authors\n\n")
-                for a, bs in sorted(authors.items(), key=lambda x: -len(x[1]))[:10]:
-                    f.write(f"- {a} ({len(bs)} books)\n")
             if failures:
                 f.write(f"\n### Failures ({len(failures)})\n\n")
                 for fl in failures[:20]:
                     f.write(f"- {fl['title']}: {fl['error'][:60]}\n")
-
 
 if __name__ == "__main__":
     main()
