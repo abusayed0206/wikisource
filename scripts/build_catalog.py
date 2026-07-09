@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Build the Bengali Wikisource EPUB catalog (v2 schema).
+"""Build the Bengali Wikisource EPUB catalog (v3 schema).
 
 Pipeline (Action 1):
   1. Enumerate the "ready for readers" category.
   2. For each book, use `action=parse` to get categories, properties, and HTML.
-  3. Scrape structured data (author, year, photo, wikidata) from `wikisource-header-template`.
+  3. Scrape structured data (author, year, photo, wikidata, proofread status) from `wikisource-header-template`.
   4. Download author photos to `output/authors/`.
   5. Download each EPUB from WSexport via curl.
-  6. Emit v2 catalog JSONs.
+  6. For each unique author, parse their Author namespace page for bio data (birth/death, occupations).
+  7. Emit v3 catalog JSONs.
 """
 import sys, json, urllib.request, urllib.parse, zipfile, hashlib, re, time, os, io, pathlib, subprocess, tempfile
 from bs4 import BeautifulSoup
@@ -64,7 +65,8 @@ def extract_metadata(parse_data):
     meta = {
         "author": None, "author_id": None, "author_page": None, "role": "original",
         "translator": None, "translator_id": None, 
-        "publish_year": None, "wikidata_id": None, "photo_url": None, "categories": []
+        "publish_year": None, "wikidata_id": None, "photo_url": None, 
+        "proofread_status": "unknown", "categories": []
     }
     
     # Categories (filter hidden)
@@ -72,14 +74,17 @@ def extract_metadata(parse_data):
         if not c.get("hidden"):
             meta["categories"].append(c["category"].replace("_", " "))
             
-    # Properties (wikidata)
+    # Properties (wikidata and badges)
     props = parse_data.get("properties", {})
+    if isinstance(props, list):
+        props = {p.get("name"): p.get("*") for p in props if isinstance(p, dict)}
+        
     if isinstance(props, dict):
         meta["wikidata_id"] = props.get("wikibase_item")
-    elif isinstance(props, list):
-        for p in props:
-            if isinstance(p, dict) and p.get("name") == "wikibase_item":
-                meta["wikidata_id"] = p.get("*")
+        if "wikibase-badge-Q20748092" in props:
+            meta["proofread_status"] = "validated"
+        elif "wikibase-badge-Q20748093" in props:
+            meta["proofread_status"] = "proofread"
             
     # HTML Parsing
     html = parse_data.get("text", "")
@@ -87,11 +92,9 @@ def extract_metadata(parse_data):
         soup = BeautifulSoup(html, "html.parser")
         header = soup.find("div", class_="wikisource-header-template")
         if header:
-            # Wikidata id (fallback)
             if not meta["wikidata_id"] and header.get("itemid"):
                 meta["wikidata_id"] = header["itemid"].split("/")[-1]
                 
-            # Author
             author_span = header.find("span", itemprop="author")
             if author_span:
                 a_tag = author_span.find("a")
@@ -101,7 +104,6 @@ def extract_metadata(parse_data):
                 if author_span.get("itemid"):
                     meta["author_id"] = author_span["itemid"].split("/")[-1]
                     
-            # Translator
             translator_span = header.find("span", itemprop="translator")
             if translator_span:
                 a_tag = translator_span.find("a")
@@ -110,28 +112,67 @@ def extract_metadata(parse_data):
                 if translator_span.get("itemid"):
                     meta["translator_id"] = translator_span["itemid"].split("/")[-1]
                     
-            # Publish year
             time_tag = header.find("time", itemprop="datePublished")
             if time_tag:
                 meta["publish_year"] = time_tag.get_text(strip=True)
                 
-            # Photo
             photo_span = header.find("span", class_="photo")
             if photo_span:
                 img = photo_span.find("img")
                 if img and img.get("src"):
-                    # ensure absolute url, strip query params
                     src = img["src"]
                     if src.startswith("//"): src = "https:" + src
                     src = src.split("?")[0]
                     meta["photo_url"] = src
                     
-            # Check if role is translator
             if not meta["author"] and meta["translator"]:
                 meta["author"] = meta["translator"]
                 meta["author_id"] = meta["translator_id"]
                 meta["role"] = "translator"
                 
+    return meta
+
+def parse_author(author_name):
+    title = f"লেখক:{author_name.replace(' ', '_')}"
+    try:
+        data = api({"action": "parse", "page": title, "prop": "categories|properties|iwlinks"})
+        return data.get("parse", {})
+    except Exception as e:
+        print(f"Error parsing author {title}: {e}")
+        return {}
+
+def extract_author_metadata(parse_data):
+    meta = {
+        "default_sort": None,
+        "birth_year": None,
+        "death_year": None,
+        "occupations": [],
+        "wikipedia_url": None
+    }
+    if not parse_data: return meta
+    
+    props = parse_data.get("properties", {})
+    if isinstance(props, list):
+        props = {p.get("name"): p.get("*") for p in props if isinstance(p, dict)}
+    if isinstance(props, dict):
+        meta["default_sort"] = props.get("defaultsort")
+    
+    for c in parse_data.get("categories", []):
+        if c.get("hidden"): continue
+        cat = c["category"].replace("_", " ")
+        if " খ্রিস্টাব্দে জন্ম" in cat or "-এ জন্ম" in cat or " খ্রিষ্টাব্দে জন্ম" in cat:
+            meta["birth_year"] = cat.split(" ")[0].split("-")[0]
+        elif " খ্রিস্টাব্দে মৃত্যু" in cat or "-এ মৃত্যু" in cat or " খ্রিষ্টাব্দে মৃত্যু" in cat:
+            meta["death_year"] = cat.split(" ")[0].split("-")[0]
+        elif not any(x in cat for x in ["লেখক", "উইকিউপাত্ত", "পাবলিক ডোমেইন", "Pages using"]):
+            meta["occupations"].append(cat)
+            
+    for iw in parse_data.get("iwlinks", []):
+        url = iw.get("url", "")
+        if "wikipedia.org/wiki/" in url and not url.endswith("পাবলিক_ডোমেইন") and "List_of_countries" not in url:
+            meta["wikipedia_url"] = url
+            break
+            
     return meta
 
 def download_photo(url, filename):
@@ -201,11 +242,9 @@ def main():
         pageid = b["pageid"]
         fn = f"{pageid}.epub"
         
-        # 1. Parse API
         parse_data = parse_book(title)
         meta = extract_metadata(parse_data)
         
-        # 2. Download EPUB
         body, wurl, err = download_epub(title)
         if err:
             fail += 1
@@ -224,18 +263,15 @@ def main():
         (EPUB_DIR / fn).write_bytes(body)
         em = epub_meta(body)
         
-        # Use fallback if beautifulsoup didn't find author
         if not meta["author"]:
             meta["author"] = em.get("creator")
             meta["author_id"] = "unknown"
             
-        # 3. Download Author Photo
         photo_file = None
         if meta["author_id"] and meta["photo_url"]:
             photo_file = f"authors/{meta['author_id']}.jpg"
             download_photo(meta["photo_url"], f"{meta['author_id']}.jpg")
             
-        # 4. Construct v2 schema book record
         book_record = {
             "id": str(pageid),
             "pageid": pageid,
@@ -245,6 +281,7 @@ def main():
             "translator": meta["translator"],
             "role": meta["role"],
             "publish_year": meta["publish_year"],
+            "proofread_status": meta["proofread_status"],
             "categories": meta["categories"],
             "source_url": f"https://bn.wikisource.org/wiki/{title.replace(' ', '_')}",
             "license": em.get("rights"),
@@ -256,13 +293,17 @@ def main():
         }
         index.append(book_record)
         
-        # Populate authors map
         if meta["author"]:
             aid = meta["author_id"] or meta["author"]
             if aid not in authors_map:
                 authors_map[aid] = {
                     "id": meta["author_id"] if meta["author_id"] != "unknown" else None,
                     "name": meta["author"],
+                    "default_sort": None,
+                    "birth_year": None,
+                    "death_year": None,
+                    "occupations": [],
+                    "wikipedia_url": None,
                     "wikidata_id": meta["author_id"] if (meta["author_id"] and meta["author_id"].startswith("Q")) else None,
                     "author_page": meta["author_page"],
                     "photo": photo_file,
@@ -271,7 +312,6 @@ def main():
             if str(pageid) not in authors_map[aid]["book_ids"]:
                 authors_map[aid]["book_ids"].append(str(pageid))
             
-        # Populate categories map
         for c in meta["categories"]:
             if c not in categories_map:
                 categories_map[c] = {"name": c, "book_ids": []}
@@ -283,9 +323,25 @@ def main():
             print(f"  [{i+1}/{len(books)}] ok={ok} fail={fail} | last: {title[:40]}")
         time.sleep(DELAY)
 
-    # Output v2 catalogs
+    print(f"\n=== Enriching {len(authors_map)} authors (Schema v3) ===")
+    for i, (aid, ainfo) in enumerate(authors_map.items()):
+        if not ainfo["name"] or ainfo["name"] == "অজ্ঞাত লেখক": continue
+        
+        aparse = parse_author(ainfo["name"])
+        ameta = extract_author_metadata(aparse)
+        
+        ainfo["default_sort"] = ameta["default_sort"]
+        ainfo["birth_year"] = ameta["birth_year"]
+        ainfo["death_year"] = ameta["death_year"]
+        ainfo["occupations"] = ameta["occupations"]
+        ainfo["wikipedia_url"] = ameta["wikipedia_url"]
+        
+        if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(authors_map)):
+            print(f"  Author [{i+1}/{len(authors_map)}]: {ainfo['name']}")
+        time.sleep(DELAY)
+
     manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "source": "bn.wikisource.org 'ready for readers' via ws-export.wmcloud.org",
         "book_count": len(index),
@@ -302,7 +358,7 @@ def main():
     (CAT_DIR / "index.json").write_text(json.dumps({"books": index}, ensure_ascii=False, indent=2), encoding="utf-8")
     
     authors_list = list(authors_map.values())
-    authors_list.sort(key=lambda x: x["name"] or "")
+    authors_list.sort(key=lambda x: x["default_sort"] or x["name"] or "")
     (CAT_DIR / "authors.json").write_text(json.dumps({"authors": authors_list}, ensure_ascii=False, indent=2), encoding="utf-8")
     
     categories_list = list(categories_map.values())
@@ -318,7 +374,7 @@ def main():
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write("## Bengali Wikisource Catalog Build (v2)\n\n")
+            f.write("## Bengali Wikisource Catalog Build (v3)\n\n")
             f.write(f"| Metric | Value |\n|---|---|\n")
             f.write(f"| Books downloaded | {ok} ok, {fail} fail (of {len(books)}) |\n")
             f.write(f"| Authors | {len(authors_map)} |\n")

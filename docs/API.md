@@ -25,12 +25,12 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 
 ---
 
-## 2. Schemas (Version 2)
+## 2. Schemas (Version 3)
 
 ### `manifest.json` (entry point — fetch first)
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "generated_at": "2026-07-08T19:24:38Z",
   "source": "bn.wikisource.org 'ready for readers' via ws-export.wmcloud.org",
   "book_count": 618,
@@ -45,7 +45,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 ```
 | Field | Type | Notes |
 |---|---|---|
-| `schema_version` | int | Currently `2`. Bump if the schema changes; clients should check. |
+| `schema_version` | int | Currently `3`. Bump if the schema changes; clients should check. |
 | `generated_at` | string | ISO 8601 UTC — compare to detect updates. |
 | `book_count` | int | Number of books in `index.json`. |
 | `downloaded_ok` / `downloaded_fail` | int | Download success/failure counts. |
@@ -66,6 +66,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
       "translator": "রাজেন্দ্রলাল আচার্য",
       "role": "original",
       "publish_year": "১৯১৩",
+      "proofread_status": "validated",
       "categories": [
         "অনুবাদ সাহিত্য",
         "উপন্যাস",
@@ -99,6 +100,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 | `translator` | string\|null | Translator name (if applicable). |
 | `role` | string | Either `"original"` or `"translator"`. |
 | `publish_year` | string\|null | Original publication year (often in Bengali numerals). |
+| `proofread_status` | string | Either `"validated"` (100% complete & double-checked), `"proofread"`, or `"unknown"`. |
 | `categories` | string[] | Cleaned Wikisource categories. |
 | `source_url` | string | Canonical Wikisource page (for attribution). |
 | `license` | string | `Creative Commons BY-SA 3.0`. |
@@ -114,6 +116,11 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
     {
       "id": "Q7241",
       "name": "জুল ভার্ন",
+      "default_sort": "Jules Gabriel, Verne",
+      "birth_year": "১৮২৮",
+      "death_year": "১৯০৫",
+      "occupations": ["ফরাসী লেখক", "ঔপন্যাসিক", "নাট্যকার", "কবি"],
+      "wikipedia_url": "https://bn.wikipedia.org/wiki/en:Jules_Verne",
       "wikidata_id": "Q7241",
       "author_page": "https://bn.wikisource.org/wiki/লেখক:জুল_ভার্ন",
       "photo": "authors/Q7241.jpg",
