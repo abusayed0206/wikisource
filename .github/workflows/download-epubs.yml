@@ -53,6 +53,7 @@ jobs:
           WS_DELAY: ${{ inputs.delay || '1' }}
           EPUB_FORMAT: 'epub-3'
           PROGRESS_EVERY: ${{ inputs.progress_every || '1' }}
+          PYTHONUNBUFFERED: "1"
         run: python scripts/build_catalog.py
 
       - name: Show manifest

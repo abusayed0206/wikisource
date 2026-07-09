@@ -13,7 +13,7 @@ Pipeline (Action 1):
 import sys, json, urllib.request, urllib.parse, zipfile, hashlib, re, time, os, io, pathlib, subprocess, tempfile
 from bs4 import BeautifulSoup
 
-sys.stdout.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 
 API = "https://bn.wikisource.org/w/api.php"
 WSEXPORT = "https://ws-export.wmcloud.org/"
