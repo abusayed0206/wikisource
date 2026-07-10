@@ -34,8 +34,18 @@ def api(params):
     p = {**params, "format": "json", "formatversion": "2"}
     data = urllib.parse.urlencode(p).encode("utf-8")
     req = urllib.request.Request(API, data=data, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode("utf-8"))
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as e:
+            if attempt < 4:
+                sleep_time = 5 * (2 ** attempt)
+                code = getattr(e, "code", str(e))
+                print(f"API Error ({code}) for {params.get('action')}. Retrying in {sleep_time}s...")
+                time.sleep(sleep_time)
+            else:
+                raise
 
 def enumerate_ready():
     books, cont = [], {}
