@@ -298,16 +298,24 @@ def main():
             if err:
                 fail += 1
                 failures.append({"pageid": pageid, "title": title, "error": err})
-                continue
-                
-            sha = hashlib.sha256(body).hexdigest()
-            fn = f"{pageid}.epub"
-            (EPUB_DIR / fn).write_bytes(body)
-            size_bytes = len(body)
-            em = epub_meta(body)
-            if not meta["author"]:
-                meta["author"] = em.get("creator")
-                meta["author_id"] = "unknown"
+                if old_book and old_book.get("sha256"):
+                    sha = old_book["sha256"]
+                    size_bytes = old_book.get("size_bytes", 0)
+                    if not meta["author"]:
+                        meta["author"] = old_book.get("author")
+                        meta["author_id"] = old_book.get("author_id", "unknown")
+                    print(f"  [Fallback] Reverting to previous version for {title} due to download error.")
+                else:
+                    continue
+            else:
+                sha = hashlib.sha256(body).hexdigest()
+                fn = f"{pageid}.epub"
+                (EPUB_DIR / fn).write_bytes(body)
+                size_bytes = len(body)
+                em = epub_meta(body)
+                if not meta["author"]:
+                    meta["author"] = em.get("creator")
+                    meta["author_id"] = "unknown"
             
         photo_file = None
         if meta["author_id"] and meta["photo_url"]:
