@@ -85,7 +85,10 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
         "filename": "868164.epub",
         "size_bytes": 1803842,
         "sha256": "c10fca4feb448fd933bf5769272188a94a102506e57f2a83f3a5e91c39a6a9f0",
-        "wsexport_url": "https://ws-export.wmcloud.org/?format=epub-3&lang=bn&page=..."
+        "wsexport_url": "https://ws-export.wmcloud.org/?format=epub-3&lang=bn&page=...",
+        "pdf_url": "https://ws-export.wmcloud.org/?format=pdf&lang=bn&page=...",
+        "mobi_url": "https://ws-export.wmcloud.org/?format=mobi&lang=bn&page=...",
+        "txt_url": "https://ws-export.wmcloud.org/?format=txt&lang=bn&page=..."
       }
     }
   ]
@@ -108,6 +111,10 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 | `file.filename` | string | `{pageid}.epub` — append to `/books/` for the URL. |
 | `file.size_bytes` | int | EPUB size (84 KB – 1.8 MB typical). |
 | `file.sha256` | string | Content hash — verify integrity + detect changes. |
+| `file.wsexport_url` | string | Direct link to generate the EPUB on-demand via WSExport. |
+| `file.pdf_url` | string | Direct link to download the PDF format from WSExport. |
+| `file.mobi_url` | string | Direct link to download the MOBI format from WSExport. |
+| `file.txt_url` | string | Direct link to download the Plain Text format from WSExport. |
 
 ### `authors.json`
 ```json

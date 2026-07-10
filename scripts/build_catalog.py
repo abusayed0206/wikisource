@@ -272,6 +272,7 @@ def main():
             photo_file = f"authors/{meta['author_id']}.jpg"
             download_photo(meta["photo_url"], f"{meta['author_id']}.jpg")
             
+        enc = urllib.parse.quote(title, safe="")
         book_record = {
             "id": str(pageid),
             "pageid": pageid,
@@ -288,7 +289,11 @@ def main():
             "wikidata_id": meta["wikidata_id"],
             "file": {
                 "format": "epub", "filename": fn, "size_bytes": len(body),
-                "sha256": sha, "wsexport_url": wurl
+                "sha256": sha, 
+                "wsexport_url": wurl,
+                "pdf_url": f"{WSEXPORT}?format=pdf&lang=bn&page={enc}",
+                "mobi_url": f"{WSEXPORT}?format=mobi&lang=bn&page={enc}",
+                "txt_url": f"{WSEXPORT}?format=txt&lang=bn&page={enc}"
             }
         }
         index.append(book_record)
