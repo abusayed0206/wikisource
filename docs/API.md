@@ -152,9 +152,8 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
    author tab, category tab, search box
 
 4. OPEN BOOK
-   read book.file.filename → URL = /books/{filename}
-   GET /books/{pageid}.epub
-   verify sha256 against book.file.sha256
+   GET /books/{id}.epub
+   verify sha256 against book.sha256
    cache to local storage
 
 5. RENDER
@@ -178,7 +177,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 
 **Caching strategy:**
 - Catalog JSON: cache indefinitely; re-fetch `manifest.json` on launch (or daily TTL) to detect updates. Only re-fetch the 3 data files if `generated_at` changed.
-- EPUBs: cache by `pageid`; re-download only when `sha256` in the catalog differs from the cached file's hash. This is content-addressed dedup — unchanged books are never re-downloaded.
+- EPUBs: cache by `id`; re-download only when `sha256` in the catalog differs from the cached file's hash. This is content-addressed dedup — unchanged books are never re-downloaded.
 - Conditional requests: R2 returns `ETag`; use `If-None-Match` for 304s.
 
 ### Web app (browser)
@@ -188,8 +187,8 @@ import { book } from 'epubjs';
 const BASE = 'https://bdlit.sayed.app';
 const { books } = await fetch(`${BASE}/catalog/index.json`).then(r => r.json());
 // render a list, then on click:
-const b = books.find(x => x.pageid === 868164);
-const rendition = book(await fetch(`${BASE}/books/${b.file.filename}`).then(r => r.blob())).renderTo('viewer');
+const b = books.find(x => x.id === "868164");
+const rendition = book(await fetch(`${BASE}/books/${b.id}.epub`).then(r => r.blob())).renderTo('viewer');
 rendition.display();
 </script>
 ```
@@ -236,7 +235,7 @@ curl -s https://bdlit.sayed.app/catalog/categories.json | jq '.categories[] | se
 
 # download one EPUB + verify integrity
 curl -o 868164.epub https://bdlit.sayed.app/books/868164.epub
-shasum -a 256 868164.epub   # compare to index.json file.sha256
+shasum -a 256 868164.epub   # compare to index.json sha256
 ```
 
 ---
