@@ -60,6 +60,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
     {
       "id": "868164",
       "title": "৮০ দিনে ভূপ্রদক্ষিণ",
+      "revid": 1349581,
       "proofread_status": "validated",
       "categories": [
         "অনুবাদ সাহিত্য",
@@ -87,6 +88,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 |---|---|---|
 | `id` | string | Stable primary key. Survives renames. Book EPUB filename is `{id}.epub`. |
 | `title` | string | Bengali display title. (Source URL is `https://bn.wikisource.org/wiki/` + `title.replace(' ', '_')`) |
+| `revid` | int | MediaWiki revision ID. Used by the crawler to skip downloading unchanged books. |
 | `proofread_status` | string | Either `"validated"` (100% complete & double-checked), `"proofread"`, or `"unknown"`. |
 | `categories` | string[] | Cleaned Wikisource categories. |
 | `size_bytes` | int | EPUB size (84 KB – 1.8 MB typical). |

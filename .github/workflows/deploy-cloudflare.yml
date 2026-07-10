@@ -79,7 +79,7 @@ jobs:
 
       - name: Upload EPUBs to R2
         run: |
-          aws s3 cp deploy/epubs/ "s3://$BUCKET/books/" --recursive --endpoint-url "$EP" \
+          aws s3 sync deploy/epubs/ "s3://$BUCKET/books/" --size-only --endpoint-url "$EP" \
             --exclude "*" --include "*.epub" \
             --content-type "application/epub+zip" --cache-control "public, max-age=86400" --no-progress
           echo "=== s3://$BUCKET/books/ after ==="
@@ -87,7 +87,7 @@ jobs:
 
       - name: Upload Author Photos to R2
         run: |
-          aws s3 cp deploy/authors/ "s3://$BUCKET/authors/" --recursive --endpoint-url "$EP" \
+          aws s3 sync deploy/authors/ "s3://$BUCKET/authors/" --size-only --endpoint-url "$EP" \
             --exclude "*" --include "*.jpg" \
             --content-type "image/jpeg" --cache-control "public, max-age=86400" --no-progress
           echo "=== s3://$BUCKET/authors/ after ==="

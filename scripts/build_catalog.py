@@ -55,7 +55,7 @@ def enumerate_ready():
 
 def parse_book(title):
     try:
-        data = api({"action": "parse", "page": title, "prop": "text|categories|properties"})
+        data = api({"action": "parse", "page": title, "prop": "text|categories|properties|revid"})
         return data.get("parse", {})
     except Exception as e:
         print(f"Error parsing {title}: {e}")
@@ -221,6 +221,19 @@ def epub_meta(body):
         pass
     return m
 
+def load_previous_catalog():
+    print("Fetching previous catalog for incremental sync...")
+    try:
+        req = urllib.request.Request("https://bdlit.sayed.app/catalog/index.json", headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8"))
+            cat = {str(b["id"]): b for b in data.get("books", [])}
+            print(f"Loaded {len(cat)} previous book records.")
+            return cat
+    except Exception as e:
+        print(f"Could not load previous catalog (full sync will occur): {e}")
+        return {}
+
 def main():
     EPUB_DIR.mkdir(parents=True, exist_ok=True)
     CAT_DIR.mkdir(parents=True, exist_ok=True)
@@ -234,38 +247,51 @@ def main():
         print(f"EPUB_LIMIT={LIMIT} -> processing {len(books)} books")
 
     print(f"=== Processing {len(books)} books (parse + epub + photo) ===")
+    
+    old_catalog = load_previous_catalog()
+
     index, authors_map, categories_map, failures = [], {}, {}, []
     ok = fail = 0
     
     for i, b in enumerate(books):
         title = b["title"]
         pageid = b["pageid"]
-        fn = f"{pageid}.epub"
         
         parse_data = parse_book(title)
-        meta = extract_metadata(parse_data)
-        
-        body, wurl, err = download_epub(title)
-        if err:
+        if not parse_data:
             fail += 1
-            failures.append({"pageid": pageid, "title": title, "url": wurl, "error": err})
-            print(f"  FAIL [{fail}]: {title} ({err})")
+            failures.append({"pageid": pageid, "title": title, "error": "parse_failed"})
             continue
             
-        if not (body[:2] == b"PK" and b"mimetypeapplication/epub+zip" in body[:100]):
-            fail += 1
-            preview = body[:100].decode("utf-8", "replace") if body else "empty"
-            failures.append({"pageid": pageid, "title": title, "url": wurl, "error": f"not EPUB: {preview}"})
-            print(f"  FAIL [{fail}]: {title} (not EPUB)")
-            continue
-
-        sha = hashlib.sha256(body).hexdigest()
-        (EPUB_DIR / fn).write_bytes(body)
-        em = epub_meta(body)
+        current_revid = parse_data.get("revid")
+        meta = extract_metadata(parse_data)
         
-        if not meta["author"]:
-            meta["author"] = em.get("creator")
-            meta["author_id"] = "unknown"
+        old_book = old_catalog.get(str(pageid))
+        
+        if old_book and current_revid and old_book.get("revid") == current_revid and old_book.get("sha256"):
+            sha = old_book["sha256"]
+            size_bytes = old_book["size_bytes"]
+            if not meta["author"]:
+                meta["author"] = old_book.get("author")
+                meta["author_id"] = old_book.get("author_id", "unknown")
+            ok += 1
+        else:
+            body, wurl, err = download_epub(title)
+            if err:
+                fail += 1
+                failures.append({"pageid": pageid, "title": title, "error": err})
+                continue
+                
+            sha = hashlib.sha256(body).hexdigest()
+            fn = f"{pageid}.epub"
+            (EPUB_DIR / fn).write_bytes(body)
+            size_bytes = len(body)
+            em = epub_meta(body)
+            if not meta["author"]:
+                meta["author"] = em.get("creator")
+                meta["author_id"] = "unknown"
+            ok += 1
+            time.sleep(DELAY)
             
         photo_file = None
         if meta["author_id"] and meta["photo_url"]:
@@ -276,9 +302,10 @@ def main():
         book_record = {
             "id": str(pageid),
             "title": title,
+            "revid": current_revid,
             "proofread_status": meta["proofread_status"],
             "categories": meta["categories"],
-            "size_bytes": len(body),
+            "size_bytes": size_bytes,
             "sha256": sha,
             "download_url": f"{WSEXPORT}?format={{format}}&lang=bn&page={enc}"
         }
@@ -352,7 +379,7 @@ def main():
         "downloaded_fail": fail,
         "author_count": len(authors_map),
         "category_count": len(categories_map),
-        "license": index[0]["license"] if index else None,
+        "license": "Creative Commons BY-SA 3.0",
         "epub_format": FMT,
         "failures": failures,
     }
