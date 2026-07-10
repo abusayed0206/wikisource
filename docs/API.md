@@ -59,13 +59,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
   "books": [
     {
       "id": "868164",
-      "pageid": 868164,
       "title": "৮০ দিনে ভূপ্রদক্ষিণ",
-      "author_id": "Q7241",
-      "author": "জুল ভার্ন",
-      "translator": "রাজেন্দ্রলাল আচার্য",
-      "role": "original",
-      "publish_year": "১৯১৩",
       "proofread_status": "validated",
       "categories": [
         "অনুবাদ সাহিত্য",
@@ -77,44 +71,32 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
         "শিশুতোষ কল্পকাহিনী",
         "১৯১৩ খ্রিস্টাব্দে প্রকাশিত"
       ],
-      "source_url": "https://bn.wikisource.org/wiki/৮০_দিনে_ভূপ্রদক্ষিণ",
-      "license": "Creative Commons BY-SA 3.0",
-      "wikidata_id": "Q120441744",
-      "file": {
-        "format": "epub",
-        "filename": "868164.epub",
-        "size_bytes": 1803842,
-        "sha256": "c10fca4feb448fd933bf5769272188a94a102506e57f2a83f3a5e91c39a6a9f0",
-        "wsexport_url": "https://ws-export.wmcloud.org/?format=epub-3&lang=bn&page=...",
-        "pdf_url": "https://ws-export.wmcloud.org/?format=pdf&lang=bn&page=...",
-        "mobi_url": "https://ws-export.wmcloud.org/?format=mobi&lang=bn&page=...",
-        "txt_url": "https://ws-export.wmcloud.org/?format=txt&lang=bn&page=..."
-      }
+      "size_bytes": 1803842,
+      "sha256": "c10fca4feb448fd933bf5769272188a94a102506e57f2a83f3a5e91c39a6a9f0",
+      "download_url": "https://ws-export.wmcloud.org/?format={format}&lang=bn&page=...",
+      "author_id": "Q7241",
+      "author": "জুল ভার্ন",
+      "translator": "রাজেন্দ্রলাল আচার্য",
+      "publish_year": "১৯১৩",
+      "wikidata_id": "Q120441744"
     }
   ]
 }
 ```
 | Field | Type | Notes |
 |---|---|---|
-| `id` / `pageid` | string / int | Stable primary key. Survives renames. |
-| `title` | string | Bengali display title. |
-| `author_id` | string\|null | The author's unique Wikidata ID. |
-| `author` | string\|null | Author name extracted from the book header or EPUB. `null` if unknown. |
-| `translator` | string\|null | Translator name (if applicable). |
-| `role` | string | Either `"original"` or `"translator"`. |
-| `publish_year` | string\|null | Original publication year (often in Bengali numerals). |
+| `id` | string | Stable primary key. Survives renames. Book EPUB filename is `{id}.epub`. |
+| `title` | string | Bengali display title. (Source URL is `https://bn.wikisource.org/wiki/` + `title.replace(' ', '_')`) |
 | `proofread_status` | string | Either `"validated"` (100% complete & double-checked), `"proofread"`, or `"unknown"`. |
 | `categories` | string[] | Cleaned Wikisource categories. |
-| `source_url` | string | Canonical Wikisource page (for attribution). |
-| `license` | string | `Creative Commons BY-SA 3.0`. |
-| `wikidata_id` | string\|null | The Wikidata item ID of the book. |
-| `file.filename` | string | `{pageid}.epub` — append to `/books/` for the URL. |
-| `file.size_bytes` | int | EPUB size (84 KB – 1.8 MB typical). |
-| `file.sha256` | string | Content hash — verify integrity + detect changes. |
-| `file.wsexport_url` | string | Direct link to generate the EPUB on-demand via WSExport. |
-| `file.pdf_url` | string | Direct link to download the PDF format from WSExport. |
-| `file.mobi_url` | string | Direct link to download the MOBI format from WSExport. |
-| `file.txt_url` | string | Direct link to download the Plain Text format from WSExport. |
+| `size_bytes` | int | EPUB size (84 KB – 1.8 MB typical). |
+| `sha256` | string | Content hash — verify integrity + detect changes. |
+| `download_url` | string | Template URL for on-demand downloads. Replace `{format}` with `epub-3`, `pdf`, `mobi`, or `txt`. |
+| `author_id` | string | *(Optional)* The author's unique Wikidata ID. |
+| `author` | string | *(Optional)* Author name. |
+| `translator` | string | *(Optional)* Translator name (if applicable). |
+| `publish_year` | string | *(Optional)* Original publication year (often in Bengali numerals). |
+| `wikidata_id` | string | *(Optional)* The Wikidata item ID of the book. |
 
 ### `authors.json`
 ```json

@@ -275,27 +275,25 @@ def main():
         enc = urllib.parse.quote(title, safe="")
         book_record = {
             "id": str(pageid),
-            "pageid": pageid,
             "title": title,
-            "author_id": meta["author_id"],
-            "author": meta["author"],
-            "translator": meta["translator"],
-            "role": meta["role"],
-            "publish_year": meta["publish_year"],
             "proofread_status": meta["proofread_status"],
             "categories": meta["categories"],
-            "source_url": f"https://bn.wikisource.org/wiki/{title.replace(' ', '_')}",
-            "license": em.get("rights"),
-            "wikidata_id": meta["wikidata_id"],
-            "file": {
-                "format": "epub", "filename": fn, "size_bytes": len(body),
-                "sha256": sha, 
-                "wsexport_url": wurl,
-                "pdf_url": f"{WSEXPORT}?format=pdf&lang=bn&page={enc}",
-                "mobi_url": f"{WSEXPORT}?format=mobi&lang=bn&page={enc}",
-                "txt_url": f"{WSEXPORT}?format=txt&lang=bn&page={enc}"
-            }
+            "size_bytes": len(body),
+            "sha256": sha,
+            "download_url": f"{WSEXPORT}?format={{format}}&lang=bn&page={enc}"
         }
+        
+        if meta["author_id"] and meta["author_id"] != "unknown":
+            book_record["author_id"] = meta["author_id"]
+        if meta["author"]:
+            book_record["author"] = meta["author"]
+        if meta["translator"]:
+            book_record["translator"] = meta["translator"]
+        if meta["publish_year"]:
+            book_record["publish_year"] = meta["publish_year"]
+        if meta["wikidata_id"]:
+            book_record["wikidata_id"] = meta["wikidata_id"]
+            
         index.append(book_record)
         
         if meta["author"]:
