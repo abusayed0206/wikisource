@@ -308,8 +308,6 @@ def main():
             if not meta["author"]:
                 meta["author"] = em.get("creator")
                 meta["author_id"] = "unknown"
-            ok += 1
-            time.sleep(DELAY)
             
         photo_file = None
         if meta["author_id"] and meta["photo_url"]:
