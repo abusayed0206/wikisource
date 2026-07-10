@@ -369,8 +369,7 @@ def main():
         ok += 1
         if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(books)):
             print(f"  [{i+1}/{len(books)}] ok={ok-skipped} skipped={skipped} fail={fail} | last: {title[:40]}")
-        if not (old_book and current_revid and old_book.get("revid") == current_revid and old_book.get("sha256")):
-            time.sleep(DELAY)
+        time.sleep(DELAY)
 
     print(f"\n=== Enriching {len(authors_map)} authors (Schema v3) ===")
     for i, (aid, ainfo) in enumerate(authors_map.items()):
