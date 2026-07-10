@@ -188,12 +188,20 @@ def extract_author_metadata(parse_data):
 def download_photo(url, filename):
     filepath = AUTHORS_DIR / filename
     if filepath.exists() or not url: return
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            filepath.write_bytes(r.read())
-    except Exception as e:
-        print(f"Failed to download photo {url}: {e}")
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                filepath.write_bytes(r.read())
+            return
+        except Exception as e:
+            if attempt < 4:
+                sleep_time = 5 * (2 ** attempt)
+                code = getattr(e, "code", str(e))
+                print(f"Photo download Error ({code}). Retrying in {sleep_time}s...")
+                time.sleep(sleep_time)
+            else:
+                print(f"Failed to download photo {url}: {e}")
 
 def download_epub(title):
     enc = urllib.parse.quote(title, safe="")
@@ -202,7 +210,7 @@ def download_epub(title):
     os.close(fd)
     try:
         r = subprocess.run(
-            ["curl", "-sS", "-L", "-A", UA, "--max-time", "180", "-o", tmp, url],
+            ["curl", "-sS", "-L", "--retry", "5", "--retry-delay", "5", "--retry-all-errors", "-A", UA, "--max-time", "180", "-o", tmp, url],
             capture_output=True, timeout=200)
         body = pathlib.Path(tmp).read_bytes() if os.path.exists(tmp) else b""
         if r.returncode != 0:
