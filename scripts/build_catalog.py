@@ -261,7 +261,7 @@ def main():
     old_catalog = load_previous_catalog()
 
     index, authors_map, categories_map, failures = [], {}, {}, []
-    ok = fail = 0
+    ok = fail = skipped = 0
     
     for i, b in enumerate(books):
         title = b["title"]
@@ -284,7 +284,7 @@ def main():
             if not meta["author"]:
                 meta["author"] = old_book.get("author")
                 meta["author_id"] = old_book.get("author_id", "unknown")
-            ok += 1
+            skipped += 1
         else:
             body, wurl, err = download_epub(title)
             if err:
@@ -360,8 +360,9 @@ def main():
             
         ok += 1
         if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(books)):
-            print(f"  [{i+1}/{len(books)}] ok={ok} fail={fail} | last: {title[:40]}")
-        time.sleep(DELAY)
+            print(f"  [{i+1}/{len(books)}] ok={ok-skipped} skipped={skipped} fail={fail} | last: {title[:40]}")
+        if not (old_book and current_revid and old_book.get("revid") == current_revid and old_book.get("sha256")):
+            time.sleep(DELAY)
 
     print(f"\n=== Enriching {len(authors_map)} authors (Schema v3) ===")
     for i, (aid, ainfo) in enumerate(authors_map.items()):
