@@ -239,18 +239,6 @@ def epub_meta(body):
         pass
     return m
 
-def load_previous_catalog():
-    print("Fetching previous catalog for incremental sync...")
-    try:
-        req = urllib.request.Request("https://bdlit.sayed.app/catalog/index.json", headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.loads(r.read().decode("utf-8"))
-            cat = {str(b["id"]): b for b in data.get("books", [])}
-            print(f"Loaded {len(cat)} previous book records.")
-            return cat
-    except Exception as e:
-        print(f"Could not load previous catalog (full sync will occur): {e}")
-        return {}
 
 def main():
     EPUB_DIR.mkdir(parents=True, exist_ok=True)
@@ -266,10 +254,8 @@ def main():
 
     print(f"=== Processing {len(books)} books (parse + epub + photo) ===")
     
-    old_catalog = load_previous_catalog()
-
     index, authors_map, categories_map, failures = [], {}, {}, []
-    ok = fail = skipped = 0
+    ok = fail = 0
     
     for i, b in enumerate(books):
         title = b["title"]
@@ -284,38 +270,20 @@ def main():
         current_revid = parse_data.get("revid")
         meta = extract_metadata(parse_data)
         
-        old_book = old_catalog.get(str(pageid))
+        body, wurl, err = download_epub(title)
+        if err:
+            fail += 1
+            failures.append({"pageid": pageid, "title": title, "error": err})
+            continue
         
-        if old_book and current_revid and old_book.get("revid") == current_revid and old_book.get("sha256"):
-            sha = old_book["sha256"]
-            size_bytes = old_book["size_bytes"]
-            if not meta["author"]:
-                meta["author"] = old_book.get("author")
-                meta["author_id"] = old_book.get("author_id", "unknown")
-            skipped += 1
-        else:
-            body, wurl, err = download_epub(title)
-            if err:
-                fail += 1
-                failures.append({"pageid": pageid, "title": title, "error": err})
-                if old_book and old_book.get("sha256"):
-                    sha = old_book["sha256"]
-                    size_bytes = old_book.get("size_bytes", 0)
-                    if not meta["author"]:
-                        meta["author"] = old_book.get("author")
-                        meta["author_id"] = old_book.get("author_id", "unknown")
-                    print(f"  [Fallback] Reverting to previous version for {title} due to download error.")
-                else:
-                    continue
-            else:
-                sha = hashlib.sha256(body).hexdigest()
-                fn = f"{pageid}.epub"
-                (EPUB_DIR / fn).write_bytes(body)
-                size_bytes = len(body)
-                em = epub_meta(body)
-                if not meta["author"]:
-                    meta["author"] = em.get("creator")
-                    meta["author_id"] = "unknown"
+        sha = hashlib.sha256(body).hexdigest()
+        fn = f"{pageid}.epub"
+        (EPUB_DIR / fn).write_bytes(body)
+        size_bytes = len(body)
+        em = epub_meta(body)
+        if not meta["author"]:
+            meta["author"] = em.get("creator")
+            meta["author_id"] = "unknown"
             
         photo_file = None
         if meta["author_id"] and meta["photo_url"]:
@@ -374,7 +342,7 @@ def main():
             
         ok += 1
         if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(books)):
-            print(f"  [{i+1}/{len(books)}] ok={ok-skipped} skipped={skipped} fail={fail} | last: {title[:40]}")
+            print(f"  [{i+1}/{len(books)}] ok={ok} fail={fail} | last: {title[:40]}")
         time.sleep(DELAY)
 
     print(f"\n=== Enriching {len(authors_map)} authors (Schema v3) ===")
