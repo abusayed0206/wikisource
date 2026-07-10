@@ -101,7 +101,12 @@ jobs:
             curl -sS -o /dev/null -w "HTTP=%{http_code} TYPE=%{content_type} SIZE=%{size_download}\n" \
               "https://$DOMAIN/$path" || echo "FAIL"
           done
-          EPUB=$(find deploy/epubs -name '*.epub' -print -quit | xargs -n1 basename)
-          echo -n "  books/$EPUB: "
-          curl -sS -o /dev/null -w "HTTP=%{http_code} TYPE=%{content_type} SIZE=%{size_download}\n" \
-            "https://$DOMAIN/books/$EPUB" || echo "FAIL"
+          EPUB=$(find deploy/epubs -name '*.epub' -print -quit)
+          if [ -n "$EPUB" ]; then
+            EPUB_BASE=$(basename "$EPUB")
+            echo -n "  books/$EPUB_BASE: "
+            curl -sS -o /dev/null -w "HTTP=%{http_code} TYPE=%{content_type} SIZE=%{size_download}\n" \
+              "https://$DOMAIN/books/$EPUB_BASE" || echo "FAIL"
+          else
+            echo "  No new EPUBs to verify."
+          fi
