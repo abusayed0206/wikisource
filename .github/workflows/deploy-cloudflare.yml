@@ -42,11 +42,12 @@ jobs:
       - name: Resolve release tag
         id: tag
         run: |
-          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"
+          if [ -n "$INPUT_TAG" ]; then TAG="$INPUT_TAG"
           else TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName'); fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Deploying release: $TAG"
         env:
+          INPUT_TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check bucket access (non-fatal)
