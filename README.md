@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://bangla-library.sayed.app"><b>Read the books</b></a> ·
+  <a href="https://github.com/abusayed0206/bangla-library"><b>Apps</b></a> ·
   <a href="docs/API.md"><b>API reference</b></a> ·
   <a href="https://github.com/abusayed0206/wikisource/releases"><b>Monthly releases</b></a>
 </p>
