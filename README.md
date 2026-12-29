@@ -1,17 +1,16 @@
 <p align="center">
-  <img src=".github/icon.svg" alt="Bangla Library icon" width="140">
+  <img src=".github/icon.svg" alt="" width="140">
 </p>
 
 <h1 align="center">Bangla Library Catalog</h1>
 
 <p align="center">
-  Proofread Bangla books from Bengali Wikisource, as free EPUB files with a simple JSON API.
+  More than 650 proofread Bangla books as free EPUB files, with a simple JSON API.<br>
+  No account, no API key.
 </p>
 
 <p align="center">
   <a href="https://github.com/abusayed0206/wikisource/actions/workflows/ci.yml"><img src="https://github.com/abusayed0206/wikisource/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="https://github.com/abusayed0206/wikisource/actions/workflows/download-epubs.yml"><img src="https://github.com/abusayed0206/wikisource/actions/workflows/download-epubs.yml/badge.svg" alt="Monthly crawl status"></a>
-  <a href="https://github.com/abusayed0206/wikisource/actions/workflows/deploy-cloudflare.yml"><img src="https://github.com/abusayed0206/wikisource/actions/workflows/deploy-cloudflare.yml/badge.svg" alt="Deploy status"></a>
   <a href="https://bdlit.sayed.app/catalog/manifest.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbdlit.sayed.app%2Fcatalog%2Fmanifest.json&amp;query=%24.book_count&amp;label=books&amp;color=006a4e" alt="Number of books"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/code-MIT-f42a41" alt="Code licence: MIT"></a>
 </p>
@@ -25,7 +24,11 @@
 
 ---
 
-Once a month, this repo collects every book that [Bengali Wikisource](https://bn.wikisource.org) marks as ready for readers. It downloads each one as an EPUB, builds a catalog, and publishes both at `https://bdlit.sayed.app`. No account or API key is needed.
+Use it to build a reading app or website, study Bangla text, or just download the books. The books come from [Bengali Wikisource](https://bn.wikisource.org), where volunteers typed and proofread them, and the collection is updated every month.
+
+**Only want to read?** Go to [bangla-library.sayed.app](https://bangla-library.sayed.app).
+
+**Want all the books at once?** Download them from the [newest monthly release](https://github.com/abusayed0206/wikisource/releases/latest).
 
 ## Use the API
 
@@ -45,67 +48,13 @@ curl -O https://bdlit.sayed.app/books/868164.epub
 | `/covers/{id}.webp` | Cover from the original scan, for books with a `cover` field |
 | `/authors/{author_id}.jpg` | Author photo |
 
-All fields are described in the [API reference](docs/API.md).
+The [API reference](docs/API.md) describes every field.
 
-## How it works
+## Good to know
 
-```mermaid
-flowchart LR
-  A[Bengali Wikisource] --> C[Monthly crawl]
-  B[Wikidata] --> C
-  C --> D[GitHub release]
-  D --> E[Cloudflare R2]
-  E --> F[Website and apps]
-```
-
-1. **[Crawl](.github/workflows/download-epubs.yml)** runs on the 1st of each month. It gathers book and author data, downloads the EPUBs through [WSexport](https://ws-export.wmcloud.org) one at a time, and publishes a release.
-2. **[Deploy](.github/workflows/deploy-cloudflare.yml)** starts by itself afterwards and copies that release to Cloudflare R2.
-
-Safeguards:
-
-- A download that is not a valid EPUB is rejected, and the copy already online stays.
-- A new export with the same text keeps the old file, so checksums only change when a book does.
-- A crawl that finds fewer than 90% of the books already online stops without publishing.
-
-## Repository layout
-
-| Path | Contents |
-|---|---|
-| `scripts/build_catalog.py` | The crawler |
-| `scripts/test_build_catalog.py` | Offline self-check, run by CI and before every crawl |
-| `.github/workflows/` | CI, monthly crawl and deploy |
-| `docs/API.md` | API reference and client guide |
-| `docs/research/` | Early research notes, kept as history |
-
-## Run it yourself
-
-The self-check needs Python 3.12 or newer and no network:
-
-```bash
-pip install beautifulsoup4 pillow
-python scripts/test_build_catalog.py
-```
-
-Start the workflows with the GitHub CLI:
-
-```bash
-gh workflow run download-epubs.yml -f limit=5   # small test, publishes nothing
-gh workflow run download-epubs.yml              # full crawl, then deploy
-gh workflow run deploy-cloudflare.yml           # deploy the newest release again
-```
-
-<details>
-<summary>Set up your own copy</summary>
-
-1. Create a Cloudflare R2 bucket and connect a public custom domain.
-2. Create an R2 API token with read and write access to that bucket.
-3. Add these repository secrets: `KEY` (access key ID), `SECRET` (secret access key) and `S3` (the R2 S3 endpoint URL).
-4. Replace `bdlit.sayed.app` with your domain in `scripts/build_catalog.py`, and the domain and bucket name in `deploy-cloudflare.yml`.
-5. Change the contact address in the crawler's `UA` value to your own.
-6. The crawler reads the live catalog first, so upload `{"books": []}` as `/catalog/index.json` and `{"authors": []}` as `/catalog/authors.json`.
-7. Run the full crawl.
-
-</details>
+- **Updates:** the collection is rebuilt on the 1st of each month. `manifest.json` has the date of the last build.
+- **Caching:** a book's checksum changes only when its text does, so you can keep a downloaded file until then.
+- **Missing covers:** some books have no scanned cover. They have no `cover` field.
 
 ## Licence
 
@@ -115,8 +64,8 @@ gh workflow run deploy-cloudflare.yml           # deploy the newest release agai
 
 Thanks to the volunteers of Bengali Wikisource, who transcribed and proofread every book here.
 
-## Maintainer
+## Help and contributing
 
-Maintained by [Sayed](https://sayed.app).
+Made by [Sayed](https://sayed.app). [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the catalog is made and how to run your own copy.
 
 Found a problem or a rights issue? [Open an issue](https://github.com/abusayed0206/wikisource/issues) or write to [hello@sayed.app](mailto:hello@sayed.app).
