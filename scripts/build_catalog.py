@@ -263,6 +263,22 @@ def fetch_epub(url):
         err = f"not a valid EPUB ({len(body)} bytes)"
     return (b"", err) if err else (body, None)
 
+def reading_text(body):
+    """What a reader sees in each chapter: tags with their classes, and the words.
+
+    WSexport stamps every export with the date and its software versions, so two
+    files of the same book are never identical.
+    """
+    chapters = {}
+    with zipfile.ZipFile(io.BytesIO(body)) as z:
+        for name in z.namelist():
+            if re.search(r"/c\d+_[^/]*\.xhtml$", name):
+                page = z.read(name).decode("utf-8", "replace")
+                page = re.sub(r"(?s)<head.*?</head>|<style.*?</style>", "", page)
+                page = re.sub(r"<(/?[\w:]+)([^>]*)>", lambda t: f"<{t[1]} {' '.join(re.findall(r' class=.([^>]*?)[\"/]', t[2]))}>", page)
+                chapters[name] = " ".join(page.split())
+    return chapters
+
 def load_live(name):
     body, err = fetch(f"{LIVE}/catalog/{name}.json")
     if err:
@@ -448,7 +464,7 @@ def main():
     print(f"=== Processing {len(books)} books (parse + epub + photo) ===")
     
     index, authors_map, categories_map, failures = [], {}, {}, []
-    ok = fail = 0
+    ok = fail = unchanged = 0
     
     for i, b in enumerate(books):
         title = b["title"]
@@ -475,6 +491,9 @@ def main():
             fail += 1
             failures.append({"pageid": pageid, "title": title, "error": err})
             print(f"  Download failed for {title}: {err}")
+            if ok == 0 and fail >= 20:
+                # WSexport sometimes refuses a whole runner. Another run gets another address.
+                raise SystemExit("The first 20 downloads all failed: stopping, nothing is published")
             if not live:
                 continue
             body, live_err = fetch_epub(f"{LIVE}/books/{pageid}.epub")
@@ -485,6 +504,12 @@ def main():
             print("  Kept the live copy")
         else:
             ok += 1
+            if live and live["sha256"] != hashlib.sha256(body).hexdigest():
+                # Apps reset a book when its checksum changes, so keep the file when its text did not.
+                old, live_err = fetch_epub(f"{LIVE}/books/{pageid}.epub?v={live['sha256'][:16]}")
+                if not live_err and reading_text(old) == reading_text(body):
+                    body = old
+                    unchanged += 1
         
         sha = hashlib.sha256(body).hexdigest()
         fn = f"{pageid}.epub"
@@ -615,7 +640,7 @@ def main():
     (CAT_DIR / "categories.json").write_text(json.dumps({"categories": categories_list}, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"\n=== DONE ===")
-    print(f"EPUBs: {ok} ok, {fail} fail | authors: {len(authors_map)} | categories: {len(categories_map)}")
+    print(f"EPUBs: {ok} ok ({unchanged} unchanged), {fail} fail | authors: {len(authors_map)} | categories: {len(categories_map)}")
     print(f"Catalog -> {CAT_DIR}/  (manifest.json, index.json, authors.json, categories.json)")
     print(f"EPUBs   -> {EPUB_DIR}/")
     print(f"Photos  -> {AUTHORS_DIR}/")

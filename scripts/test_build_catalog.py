@@ -1,5 +1,5 @@
 """Offline self-check: python scripts/test_build_catalog.py"""
-import contextlib, io, json, os, pathlib, tempfile, zipfile
+import contextlib, hashlib, io, json, os, pathlib, tempfile, zipfile
 import build_catalog as bc
 from PIL import Image, ImageDraw
 
@@ -8,6 +8,14 @@ def epub(text):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("content.opf", text)
+    return buf.getvalue()
+
+
+def novel(version, text, style="center"):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("OPS/content.opf", f"<meta>{version}</meta>")
+        z.writestr("OPS/c0_a.xhtml", f'<head><title>{version}</title></head><body data-v="{version}" class="x"><p id="{version}" class="{style}">{text}</p></body>')
     return buf.getvalue()
 
 
@@ -34,7 +42,7 @@ def wikidata_down(params, url=None):
 
 def book(i):
     return {"id": str(i), "title": f"b{i}", "revid": 1, "proofread_status": "validated", "categories": ["c"],
-            "author": "A", "author_id": "Q1"}
+            "author": "A", "author_id": "Q1", "sha256": "0"}
 
 
 def crawl(live, titles, responses, parse=lambda t: {"revid": 2}, api=wikidata_down):
@@ -72,10 +80,26 @@ assert [index[i]["revid"] for i in "123"] == [2, 1, 1]
 assert (bc.EPUB_DIR / "1.epub").read_bytes() == new and (bc.EPUB_DIR / "2.epub").read_bytes() == old
 assert (manifest["book_count"], manifest["downloaded_ok"], manifest["downloaded_fail"]) == (3, 1, 3)
 
+# A new export of the same text keeps the old file. Changed words or layout replace it.
+was = novel("1", "same  text")
+for now, kept in ((novel("2", "same text"), True), (novel("2", "new text"), False), (novel("2", "same text", "right"), False)):
+    row = {**book(1), "sha256": hashlib.sha256(was).hexdigest()}
+    index, _, _ = crawl([row], [1], {export(1): now, f"{bc.LIVE}/books/1.epub?v={row['sha256'][:16]}": was})
+    assert (index["1"]["sha256"] == row["sha256"]) is kept
+    assert (bc.EPUB_DIR / "1.epub").read_bytes() == (was if kept else now)
+
 # Wikisource cannot be parsed: metadata comes from the live catalog.
 index, authors, _ = crawl([book(1)], [1], {export(1): new}, parse=lambda t: {})
 assert index["1"]["author"] == "A" and index["1"]["categories"] == ["c"]
 assert authors[0]["photo"] == "authors/Q1.jpg" and authors[0]["author_page"] == "p"
+
+# WSexport refuses everything: stop early, although the live copies would do.
+many = [book(i) for i in range(30)]
+try:
+    crawl(many, range(30), {f"{bc.LIVE}/books/{i}.epub": old for i in range(30)})
+    raise AssertionError("went on without a single download")
+except SystemExit as stop:
+    assert "first 20" in str(stop)
 
 # Most of the library vanished: refuse to publish.
 try:

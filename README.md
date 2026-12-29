@@ -63,6 +63,7 @@ flowchart LR
 Safeguards:
 
 - A download that is not a valid EPUB is rejected, and the copy already online stays.
+- A new export with the same text keeps the old file, so checksums only change when a book does.
 - A crawl that finds fewer than 90% of the books already online stops without publishing.
 
 ## Repository layout
