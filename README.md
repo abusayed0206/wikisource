@@ -11,7 +11,7 @@ A self-updating, static catalog of **complete Bengali Wikisource books** (EPUBs)
 
 ## How it works
 
-Two **disconnected** GitHub Actions form the pipeline. They communicate only through a versioned GitHub release — neither calls the other.
+Two GitHub Actions form the pipeline. Action 1 publishes a versioned GitHub release, then starts Action 2 to deploy it.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -25,7 +25,7 @@ Two **disconnected** GitHub Actions form the pipeline. They communicate only thr
 └──────────────────────────────┬──────────────────────────────────────┘
                                │  (versioned release, e.g. epubs-2026-07-08)
 ┌──────────────────────────────▼──────────────────────────────────────┐
-│ ACTION 2 — deploy-cloudflare.yml  (consumer, release-triggered)     │
+│ ACTION 2 — deploy-cloudflare.yml  (consumer, started by Action 1)   │
 │   1. Download the release assets                                     │
 │   2. Upload catalog JSON → R2 /catalog/  (Cache-Control: 1 day)     │
 │   3. Upload EPUBs       → R2 /books/    (Cache-Control: 1 day)      │
@@ -82,16 +82,16 @@ docs/
 ### Run a download (Action 1)
 Trigger manually from the Actions UI or CLI:
 ```bash
-gh workflow run download-epubs.yml -f limit=0   # 0 = all ~618 books
-gh workflow run download-epubs.yml -f limit=5   # small test
+gh workflow run download-epubs.yml -f limit=0   # 0 = all books
+gh workflow run download-epubs.yml -f limit=5   # small test: no release, no deploy
 ```
-This creates a release tagged `epubs-YYYY-MM-DD` with `epubs.tar` + the 4 catalog JSONs.
+A full run creates a release tagged `epubs-YYYY-MM-DD` with `epubs.tar` + the 4 catalog JSONs, then deploys it.
 
 ### Deploy to R2 (Action 2)
 ```bash
 gh workflow run deploy-cloudflare.yml           # deploys the latest release
 ```
-Or it auto-triggers on release publication if you set up a PAT (see [Auto-trigger](#auto-triggering-action-2)).
+You only need this to redeploy: Action 1 starts it after each full run (see [How Action 2 starts](#how-action-2-starts)).
 
 ### Consume the API
 ```bash
@@ -119,14 +119,10 @@ In the repo → Settings → Secrets and variables → Actions, add:
 | `S3` | R2 S3 endpoint URL (`https://<account>.r2.cloudflarestorage.com`) |
 
 ### 3. Run
-Trigger Action 1 (download), then Action 2 (deploy). Done.
+Trigger Action 1 (download); it starts Action 2 (deploy). Action 1 reads the live catalog first, so on a new domain put `{"books": []}` in `/catalog/index.json` and `{"authors": []}` in `/catalog/authors.json` before the first run.
 
-### Auto-triggering Action 2
-Releases created with the default `GITHUB_TOKEN` do **not** fire the `release` event (GitHub prevents loops). For full automation:
-1. Create a fine-grained PAT with `contents:write`.
-2. Add it as a repo secret `PAT_TOKEN`.
-3. In `download-epubs.yml`, change `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` → `GH_TOKEN: ${{ secrets.PAT_TOKEN }}`.
-Now Action 1's release auto-triggers Action 2.
+### How Action 2 starts
+Releases created with the default `GITHUB_TOKEN` do **not** fire the `release` event (GitHub prevents loops), so the last step of Action 1 runs `gh workflow run deploy-cloudflare.yml` for the new release. No PAT is needed.
 
 ---
 
@@ -136,10 +132,12 @@ Now Action 1's release auto-triggers Action 2.
 - **Triggers:** `workflow_dispatch` (input `limit`, default 0 = all) + `schedule: 0 3 1 * *` (1st of month, 03:00 UTC).
 - **Runtime:** ~20–40 min for all 618 books (1s polite delay between WSexport downloads).
 - **Output:** a GitHub release with `epubs.tar`, `manifest.json`, `index.json`, `authors.json`, `categories.json`.
+- **Failed downloads:** anything that is not a valid EPUB is rejected, and the copy live on R2 is kept instead. Each case is listed under `failures` in `manifest.json`.
+- **Safety stop:** a full run that ends with under 90% of the live book count fails without publishing.
 - **Env knobs:** `EPUB_LIMIT`, `EPUB_FORMAT` (epub-3 default), `WS_DELAY` (seconds between downloads).
 
 ### `deploy-cloudflare.yml` (Action 2)
-- **Triggers:** `release: [published]` (filtered to `epubs-*` tags) + `workflow_dispatch` (input `tag`).
+- **Triggers:** started by Action 1 through `workflow_dispatch` (input `tag`), manually, or by a release a person publishes (`epubs-*` tags).
 - **What it does:** downloads the release, uploads catalog JSON + EPUBs to R2 (`/catalog/`, `/books/`), verifies public access.
 - **R2 layout:** `s3://wikisource/catalog/*.json` + `s3://wikisource/books/{pageid}.epub`.
 

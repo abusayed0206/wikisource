@@ -1,15 +1,13 @@
 name: Deploy to Cloudflare R2
 
-# ACTION 2 (consumer) — disconnected from Action 1.
-# Triggered by a release publication (auto, needs a PAT — see note) or manually.
+# ACTION 2 (consumer) — started by Action 1 after it publishes a release, or manually.
 # Downloads the release assets (EPUBs + catalog JSON) and uploads them to the R2
 # bucket `wikisource` via the S3-compatible API. Public access is served from the
 # custom domain bdlit.sayed.app.
 #
-# NOTE on auto-trigger: releases created with the default GITHUB_TOKEN do NOT fire
-# the `release` event. For full automation, create a fine-grained PAT with
-# `contents:write`, set it as PAT_TOKEN, and use it in download-epubs.yml's
-# GH_TOKEN. Until then, run this workflow manually after Action 1 finishes.
+# NOTE: releases created with the default GITHUB_TOKEN do NOT fire the `release`
+# event, so Action 1 starts this workflow with `gh workflow run`. The `release`
+# trigger below only fires for releases a person publishes.
 #
 # Required GitHub secrets (already set):
 #   KEY     R2 access key id (S3 API)

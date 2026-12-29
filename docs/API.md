@@ -48,10 +48,10 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 | `schema_version` | int | Currently `3`. Bump if the schema changes; clients should check. |
 | `generated_at` | string | ISO 8601 UTC — compare to detect updates. |
 | `book_count` | int | Number of books in `index.json`. |
-| `downloaded_ok` / `downloaded_fail` | int | Download success/failure counts. |
+| `downloaded_ok` / `downloaded_fail` | int | Fresh downloads / failures. A failed book that was already live keeps its previous copy, so it still counts in `book_count`. |
 | `author_count` / `category_count` | int | Entries in authors/categories files. |
 | `license` | string | The license embedded in the EPUBs. |
-| `failures` | array | Books that failed to download (pageid, title, error). |
+| `failures` | array | Books that failed to download this run (pageid, title, error). |
 
 ### `index.json` (the book list)
 ```json

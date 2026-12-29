@@ -1,10 +1,11 @@
 name: Download EPUBs + Build Catalog
 
-# ACTION 1 (producer) — disconnected from Action 2.
+# ACTION 1 (producer) — starts Action 2 when the release is published.
 # Enumerates "ready for readers" books, downloads complete EPUBs from the hosted
 # WSexport endpoint (works from GA, confirmed), builds the catalog JSON
 # (authors, categories, metadata), and publishes a GitHub release with the assets.
-# Action 2 (deploy-cloudflare.yml) reacts to the release — they do not call each other.
+# The last step starts Action 2 (deploy-cloudflare.yml) for that release.
+# Runs with a limit are tests: they publish and deploy nothing.
 #
 # Triggers: manual (with optional limit for testing) + monthly schedule.
 
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Max books to download (0 = all ~618)'
+        description: 'Max books to download (0 = all; anything else is a test run, no release)'
         required: false
         default: '0'
       progress_every:
@@ -32,6 +33,7 @@ on:
 
 permissions:
   contents: write  # required to create releases
+  actions: write   # required to start deploy-cloudflare.yml
 
 jobs:
   build:
@@ -46,6 +48,9 @@ jobs:
 
       - name: Install dependencies
         run: pip install beautifulsoup4
+
+      - name: Self-check
+        run: python scripts/test_build_catalog.py
 
       - name: Build catalog + download EPUBs
         env:
@@ -67,7 +72,8 @@ jobs:
           ls -la output/ output/catalog/
           du -sh output/epubs.tar output/authors.tar
 
-      - name: Create GitHub release
+      - name: Create GitHub release and start the R2 deploy
+        if: ${{ (inputs.limit || '0') == '0' }}
         run: |
           TAG="epubs-$(date -u +%Y-%m-%d)"
           gh release create "$TAG" \
@@ -81,5 +87,6 @@ jobs:
             --notes-file output/catalog/manifest.json \
             --latest
           echo "Release created: $TAG"
+          gh workflow run deploy-cloudflare.yml -f tag="$TAG"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

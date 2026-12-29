@@ -6,7 +6,7 @@ Pipeline (Action 1):
   2. For each book, use `action=parse` to get categories, properties, and HTML.
   3. Scrape structured data (author, year, photo, wikidata, proofread status) from `wikisource-header-template`.
   4. Download author photos to `output/authors/`.
-  5. Download each EPUB from WSexport via curl.
+  5. Download each EPUB from WSexport via curl; if that fails, keep the copy that is live on R2.
   6. For each unique author, parse their Author namespace page for bio data (birth/death, occupations).
   7. Emit v3 catalog JSONs.
 """
@@ -17,6 +17,7 @@ sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 
 API = "https://bn.wikisource.org/w/api.php"
 WSEXPORT = "https://ws-export.wmcloud.org/"
+LIVE = "https://bdlit.sayed.app"
 UA = "BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
 READY_CAT = "বিষয়শ্রেণী:পাঠকের জন্য প্রস্তুত"
 
@@ -203,26 +204,49 @@ def download_photo(url, filename):
             else:
                 print(f"Failed to download photo {url}: {e}")
 
-def download_epub(title):
-    enc = urllib.parse.quote(title, safe="")
-    url = f"{WSEXPORT}?format={FMT}&lang=bn&page={enc}"
-    fd, tmp = tempfile.mkstemp(suffix=".epub")
+def fetch(url):
+    fd, tmp = tempfile.mkstemp()
     os.close(fd)
     try:
         r = subprocess.run(
-            ["curl", "-sS", "-L", "--retry", "5", "--retry-delay", "5", "--retry-all-errors", "-A", UA, "--max-time", "180", "-o", tmp, url],
+            ["curl", "-sS", "-L", "--fail", "--retry", "5", "--retry-delay", "5", "--retry-all-errors", "-A", UA, "--max-time", "180", "-o", tmp, url],
             capture_output=True, timeout=200)
-        body = pathlib.Path(tmp).read_bytes() if os.path.exists(tmp) else b""
         if r.returncode != 0:
-            return b"", url, f"curl rc={r.returncode}: {r.stderr.decode('utf-8','replace')[:120]}"
-        return body, url, None
+            return b"", f"curl rc={r.returncode}: {r.stderr.decode('utf-8','replace')[-120:].strip()}"
+        return pathlib.Path(tmp).read_bytes(), None
     except Exception as e:
-        return b"", url, repr(e)
+        return b"", repr(e)
     finally:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+
+def is_epub(body):
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as z:
+            return z.testzip() is None and any(n.endswith(".opf") for n in z.namelist())
+    except Exception:
+        return False
+
+def fetch_epub(url):
+    body, err = fetch(url)
+    if not err and not is_epub(body):
+        err = f"not a valid EPUB ({len(body)} bytes)"
+    return (b"", err) if err else (body, None)
+
+def load_live(name):
+    body, err = fetch(f"{LIVE}/catalog/{name}.json")
+    if err:
+        # Without the live catalog, a failed download would drop its book from the site.
+        raise SystemExit(f"Cannot load live {name}.json: {err}")
+    return json.loads(body)[name if name != "index" else "books"]
+
+def previous_meta(book, author):
+    """Metadata from the live catalog, for when Wikisource cannot be parsed."""
+    keys = ("author", "author_id", "translator", "publish_year", "wikidata_id", "proofread_status", "categories")
+    return {**extract_metadata({}), **{k: book[k] for k in keys if k in book},
+            "author_page": author.get("author_page")}
 
 def epub_meta(body):
     m = {}
@@ -245,6 +269,10 @@ def main():
     CAT_DIR.mkdir(parents=True, exist_ok=True)
     AUTHORS_DIR.mkdir(parents=True, exist_ok=True)
 
+    live_books = {b["id"]: b for b in load_live("index")}
+    live_authors = {a["id"]: a for a in load_live("authors")}
+    print(f"Live catalog: {len(live_books)} books")
+
     print("=== Enumerating 'ready for readers' books ===")
     books = enumerate_ready()
     print(f"Found {len(books)} books")
@@ -261,20 +289,37 @@ def main():
         title = b["title"]
         pageid = b["pageid"]
         
+        live = live_books.get(str(pageid))
+        live_author = live_authors.get(live.get("author_id"), {}) if live else {}
+        
         parse_data = parse_book(title)
-        if not parse_data:
+        if parse_data:
+            current_revid = parse_data.get("revid")
+            meta = extract_metadata(parse_data)
+        elif live:
+            current_revid = live["revid"]
+            meta = previous_meta(live, live_author)
+        else:
             fail += 1
             failures.append({"pageid": pageid, "title": title, "error": "parse_failed"})
             continue
-            
-        current_revid = parse_data.get("revid")
-        meta = extract_metadata(parse_data)
         
-        body, wurl, err = download_epub(title)
+        enc = urllib.parse.quote(title, safe="")
+        body, err = fetch_epub(f"{WSEXPORT}?format={FMT}&lang=bn&page={enc}")
         if err:
             fail += 1
             failures.append({"pageid": pageid, "title": title, "error": err})
-            continue
+            print(f"  Download failed for {title}: {err}")
+            if not live:
+                continue
+            body, live_err = fetch_epub(f"{LIVE}/books/{pageid}.epub")
+            if live_err:
+                print(f"  Live copy unusable too: {live_err}")
+                continue
+            current_revid = live["revid"]
+            print("  Kept the live copy")
+        else:
+            ok += 1
         
         sha = hashlib.sha256(body).hexdigest()
         fn = f"{pageid}.epub"
@@ -289,8 +334,9 @@ def main():
         if meta["author_id"] and meta["photo_url"]:
             photo_file = f"authors/{meta['author_id']}.jpg"
             download_photo(meta["photo_url"], f"{meta['author_id']}.jpg")
+        elif not parse_data:
+            photo_file = live_author.get("photo")
             
-        enc = urllib.parse.quote(title, safe="")
         book_record = {
             "id": str(pageid),
             "title": title,
@@ -340,10 +386,13 @@ def main():
             if str(pageid) not in categories_map[c]["book_ids"]:
                 categories_map[c]["book_ids"].append(str(pageid))
             
-        ok += 1
         if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(books)):
             print(f"  [{i+1}/{len(books)}] ok={ok} fail={fail} | last: {title[:40]}")
         time.sleep(DELAY)
+
+    # The release deploys itself, so stop here if the crawl lost a large part of the library.
+    if not LIMIT and len(index) < 0.9 * len(live_books):
+        raise SystemExit(f"Only {len(index)} books, live has {len(live_books)}: not publishing")
 
     print(f"\n=== Enriching {len(authors_map)} authors (Schema v3) ===")
     for i, (aid, ainfo) in enumerate(authors_map.items()):
