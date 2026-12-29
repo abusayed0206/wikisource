@@ -106,6 +106,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 | `publisher` | string | *(Optional)* Publisher, from Wikidata. |
 | `place` | string | *(Optional)* Place of publication, from Wikidata. |
 | `scan_url` | string | *(Optional)* Scanned book on Wikimedia Commons. |
+| `cover` | int[] | *(Optional)* Width and height of `/covers/{id}.webp`, a page of the original scan. Missing when no usable page was found. |
 | `index_url` | string | *(Optional)* Wikisource index page of the scan. |
 
 ### `details/{id}.json`

@@ -38,7 +38,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -47,7 +47,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install beautifulsoup4
+        run: pip install beautifulsoup4 pillow
 
       - name: Self-check
         run: python scripts/test_build_catalog.py
@@ -69,6 +69,7 @@ jobs:
           tar -cf output/epubs.tar -C output/epubs .
           tar -cf output/authors.tar -C output/authors .
           tar -cf output/details.tar -C output/details .
+          tar -cf output/covers.tar -C output/covers .
           echo "=== release assets ==="
           ls -la output/ output/catalog/
           du -sh output/epubs.tar output/authors.tar
@@ -81,6 +82,7 @@ jobs:
             output/epubs.tar \
             output/authors.tar \
             output/details.tar \
+            output/covers.tar \
             output/catalog/manifest.json \
             output/catalog/index.json \
             output/catalog/authors.json \

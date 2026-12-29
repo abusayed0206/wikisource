@@ -57,13 +57,15 @@ jobs:
 
       - name: Download release assets
         run: |
-          mkdir -p deploy/epubs deploy/authors deploy/details
+          mkdir -p deploy/epubs deploy/authors deploy/details deploy/covers
           gh release download "${{ steps.tag.outputs.tag }}" --dir deploy --clobber \
             --pattern '*.tar' --pattern '*.json'
           tar -xf deploy/epubs.tar -C deploy/epubs
           tar -xf deploy/authors.tar -C deploy/authors
-          # Releases before 2027 have no details.tar.
-          if [ -f deploy/details.tar ]; then tar -xf deploy/details.tar -C deploy/details; fi
+          # Older releases have no details.tar or covers.tar.
+          for d in details covers; do
+            if [ -f deploy/$d.tar ]; then tar -xf deploy/$d.tar -C deploy/$d; fi
+          done
           echo "EPUB count: $(find deploy/epubs -name '*.epub' | wc -l)"
           echo "Author count: $(find deploy/authors -name '*.jpg' | wc -l)"
           ls -la deploy/
@@ -91,6 +93,12 @@ jobs:
           aws s3 cp deploy/details/ "s3://$BUCKET/details/" --recursive --endpoint-url "$EP" \
             --exclude "*" --include "*.json" \
             --content-type application/json --cache-control "public, max-age=86400" --no-progress
+
+      - name: Upload covers to R2
+        run: |
+          aws s3 cp deploy/covers/ "s3://$BUCKET/covers/" --recursive --endpoint-url "$EP" \
+            --exclude "*" --include "*.webp" \
+            --content-type image/webp --cache-control "public, max-age=86400" --no-progress
 
       # Last, so the catalog never lists a file that is not uploaded yet.
       - name: Upload catalog JSON to R2

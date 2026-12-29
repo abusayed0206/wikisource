@@ -41,6 +41,7 @@ curl -O https://bdlit.sayed.app/books/868164.epub
 | `/catalog/categories.json` | Every Wikisource category and its books |
 | `/details/{id}.json` | One book's chapters and opening lines |
 | `/books/{id}.epub` | The book |
+| `/covers/{id}.webp` | Cover from the original scan, for books with a `cover` field |
 | `/authors/{author_id}.jpg` | Author photo |
 
 All fields are described in the [API reference](docs/API.md).
@@ -79,7 +80,7 @@ Safeguards:
 The self-check needs Python 3.12 or newer and no network:
 
 ```bash
-pip install beautifulsoup4
+pip install beautifulsoup4 pillow
 python scripts/test_build_catalog.py
 ```
 
@@ -111,5 +112,9 @@ gh workflow run deploy-cloudflare.yml           # deploy the newest release agai
 - **Source texts:** the `license` field gives the status of each original text, taken from its Wikisource tags. Most are in the public domain, a few are CC BY or CC BY-SA 4.0, and a few are marked uncertain. "Public domain in India" may not apply in your country, so check before you reuse a book.
 
 Thanks to the volunteers of Bengali Wikisource, who transcribed and proofread every book here.
+
+## Maintainer
+
+Maintained by [Sayed](https://sayed.app).
 
 Found a problem or a rights issue? [Open an issue](https://github.com/abusayed0206/wikisource/issues) or write to [hello@sayed.app](mailto:hello@sayed.app).

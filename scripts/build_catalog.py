@@ -9,10 +9,12 @@ Pipeline (Action 1):
   5. Download each EPUB from WSexport via curl; if that fails, keep the copy that is live on R2.
   6. For each unique author, parse their Author namespace page for bio data (birth/death, occupations).
   7. Add publishing details, author years and English names from Wikidata.
-  8. Emit v3 catalog JSONs, plus one details/{id}.json per book (chapters, preview).
+  8. Save a cover for each book: the first page of its scan that is not blank.
+  9. Emit v3 catalog JSONs, plus one details/{id}.json per book (chapters, preview).
 """
 import sys, json, urllib.request, urllib.parse, zipfile, hashlib, re, time, os, io, pathlib, subprocess, tempfile
 from bs4 import BeautifulSoup
+from PIL import Image
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 
@@ -20,6 +22,7 @@ API = "https://bn.wikisource.org/w/api.php"
 WSEXPORT = "https://ws-export.wmcloud.org/"
 LIVE = "https://bdlit.sayed.app"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
+COMMONS = "https://commons.wikimedia.org/w/api.php"
 UA = "BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
 READY_CAT = "বিষয়শ্রেণী:পাঠকের জন্য প্রস্তুত"
 
@@ -28,6 +31,7 @@ EPUB_DIR = OUT / "epubs"
 CAT_DIR = OUT / "catalog"
 AUTHORS_DIR = OUT / "authors"
 DETAILS_DIR = OUT / "details"
+COVERS_DIR = OUT / "covers"
 
 LIMIT = int(os.environ.get("EPUB_LIMIT", "0"))
 FMT = os.environ.get("EPUB_FORMAT", "epub-3")
@@ -371,12 +375,64 @@ def enrich_authors(authors, live_authors):
         for k, v in found.items():
             a[k] = a.get(k) or v
 
+def has_print(image):
+    """True when a scanned page shows more than bare paper or a library stamp."""
+    w, h = image.size
+    page = image.convert("L").crop((w // 10, h // 12, w - w // 10, h - h // 12)).resize((120, 180))
+    px = list(page.getdata())
+    paper = sorted(px)[len(px) * 3 // 4]
+    ink = [i for i, v in enumerate(px) if v < paper - 45]
+    # Printing is spread over several bands of the page; a stamp or a smudge sits in one or two.
+    return len(ink) > len(px) * 0.012 and len({i // (120 * 18) for i in ink}) >= 4
+
+def scan_pages(names, page):
+    """Commons thumbnail URL of one page for each file name."""
+    found = {}
+    for i in range(0, len(names), 50):
+        try:
+            result = api({"action": "query", "titles": "|".join("File:" + n for n in names[i:i + 50]), "prop": "imageinfo",
+                          "iiprop": "url", "iiurlwidth": "500", "iiurlparam": f"page{page}-500px"}, COMMONS)
+            for p in result["query"]["pages"]:
+                info = (p.get("imageinfo") or [{}])[0]
+                if info.get("thumburl"):
+                    found[p["title"].split(":", 1)[1]] = info["thumburl"]
+        except Exception as e:
+            print(f"Commons batch failed: {e!r}")
+        time.sleep(DELAY)
+    return found
+
+def add_covers(index, live_books):
+    """Set book["cover"] to [width, height] and save covers/{id}.webp for books that have no cover online yet."""
+    todo = {}
+    for b in index:
+        live = live_books.get(b["id"], {})
+        if live.get("cover") and live.get("scan_url") == b.get("scan_url"):
+            b["cover"] = live["cover"]
+        elif b.get("scan_url", "").lower().endswith((".pdf", ".djvu")):
+            todo[urllib.parse.unquote(b["scan_url"].split("File:", 1)[1]).replace("_", " ")] = b
+    for page in range(1, 6):
+        for name, url in scan_pages(list(todo), page).items():
+            body, err = fetch(url)
+            time.sleep(DELAY)
+            try:
+                image = Image.open(io.BytesIO(body)).convert("RGB")
+            except Exception:
+                print(f"  No page {page} for {name}: {err}")
+                continue
+            if name in todo and has_print(image):
+                b = todo.pop(name)
+                image.thumbnail((500, 900))
+                image.save(COVERS_DIR / f"{b['id']}.webp", quality=72)
+                b["cover"] = list(image.size)
+        print(f"  Page {page}: {len(todo)} books still without a cover")
+
 
 def main():
     EPUB_DIR.mkdir(parents=True, exist_ok=True)
     CAT_DIR.mkdir(parents=True, exist_ok=True)
     AUTHORS_DIR.mkdir(parents=True, exist_ok=True)
     DETAILS_DIR.mkdir(parents=True, exist_ok=True)
+    COVERS_DIR.mkdir(parents=True, exist_ok=True)
 
     live_books = {b["id"]: b for b in load_live("index")}
     live_authors = {a["id"]: a for a in load_live("authors")}
@@ -529,6 +585,9 @@ def main():
     print("\n=== Adding Wikidata details ===")
     enrich_books(index, live_books)
     enrich_authors(authors_map.values(), live_authors)
+
+    print("\n=== Saving covers ===")
+    add_covers(index, live_books)
 
     manifest = {
         "schema_version": 3,

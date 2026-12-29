@@ -1,6 +1,7 @@
 """Offline self-check: python scripts/test_build_catalog.py"""
 import contextlib, io, json, os, pathlib, tempfile, zipfile
 import build_catalog as bc
+from PIL import Image, ImageDraw
 
 
 def epub(text):
@@ -108,5 +109,26 @@ with zipfile.ZipFile(buf, "w") as z:
 details = bc.book_details(buf.getvalue())
 assert [c["href"] for c in details["chapters"]] == ["c0.xhtml", "c1.xhtml"] and details["word_count"] == 130
 assert details["preview"].startswith("word") and details["preview"].endswith("word…") and len(details["preview"]) <= 301
+
+# Covers: skip blank and stamped pages, reuse covers that are already online.
+def scan(rows):
+    im = Image.new("RGB", (400, 600), "#e8dcc0")
+    for y in rows:
+        ImageDraw.Draw(im).rectangle((90, y, 310, y + 14), fill="#222")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+printed, blank, stamp = scan([80, 200, 330, 460]), scan([]), scan([300, 320])
+assert [bc.has_print(Image.open(io.BytesIO(p))) for p in (printed, blank, stamp)] == [True, False, False]
+url = "https://commons.wikimedia.org/wiki/File:A_%s.pdf"
+books = [{"id": "1", "scan_url": url % 1}, {"id": "2", "scan_url": url % 2}, {"id": "3"}]
+bc.scan_pages = lambda names, page: {n: f"{n}|{page}" for n in names}
+bc.fetch = lambda u: (blank if u.endswith("|1") else printed, None)
+with contextlib.redirect_stdout(io.StringIO()):
+    bc.add_covers(books, {"2": {"scan_url": url % 2, "cover": [5, 6]}})
+assert books[0]["cover"] == [400, 600] and books[1]["cover"] == [5, 6] and "cover" not in books[2]
+assert [p.name for p in bc.COVERS_DIR.iterdir()] == ["1.webp"]
 
 print("ok")
