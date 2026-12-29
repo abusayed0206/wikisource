@@ -8,7 +8,8 @@ Pipeline (Action 1):
   4. Download author photos to `output/authors/`.
   5. Download each EPUB from WSexport via curl; if that fails, keep the copy that is live on R2.
   6. For each unique author, parse their Author namespace page for bio data (birth/death, occupations).
-  7. Emit v3 catalog JSONs.
+  7. Add publishing details, author years and English names from Wikidata.
+  8. Emit v3 catalog JSONs, plus one details/{id}.json per book (chapters, preview).
 """
 import sys, json, urllib.request, urllib.parse, zipfile, hashlib, re, time, os, io, pathlib, subprocess, tempfile
 from bs4 import BeautifulSoup
@@ -18,6 +19,7 @@ sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 API = "https://bn.wikisource.org/w/api.php"
 WSEXPORT = "https://ws-export.wmcloud.org/"
 LIVE = "https://bdlit.sayed.app"
+WIKIDATA = "https://www.wikidata.org/w/api.php"
 UA = "BnWsExport/1.0 (https://github.com/abusayed0206; hello@sayed.app)"
 READY_CAT = "বিষয়শ্রেণী:পাঠকের জন্য প্রস্তুত"
 
@@ -25,16 +27,23 @@ OUT = pathlib.Path("output")
 EPUB_DIR = OUT / "epubs"
 CAT_DIR = OUT / "catalog"
 AUTHORS_DIR = OUT / "authors"
+DETAILS_DIR = OUT / "details"
 
 LIMIT = int(os.environ.get("EPUB_LIMIT", "0"))
 FMT = os.environ.get("EPUB_FORMAT", "epub-3")
 DELAY = float(os.environ.get("WS_DELAY", "1"))
 PROGRESS_EVERY = int(os.environ.get("PROGRESS_EVERY", "1"))
 
-def api(params):
+BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+EN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+PUBLIC_DOMAIN = re.compile(r"পাবলিক ডোমেইন|^PD-")
+# Categories that name an author, year, licence, contest, award or maintenance task, not a genre.
+NOT_GENRE = re.compile(r"(রচিত|অনূদিত|সম্পাদিত|প্রকাশিত|ভুক্ত রচনা|পুরস্কারপ্রাপ্ত)$|পাবলিক ডোমেইন|কমন্স|[A-Za-z]|পাতা|^(নির্বাচিত|বাংলা সাহিত্য)$")
+
+def api(params, url=API):
     p = {**params, "format": "json", "formatversion": "2"}
     data = urllib.parse.urlencode(p).encode("utf-8")
-    req = urllib.request.Request(API, data=data, headers={"User-Agent": UA})
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA})
     for attempt in range(5):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -72,12 +81,27 @@ def parse_book(title):
         print(f"Error parsing {title}: {e}")
         return {}
 
+def license_of(categories):
+    for c in categories:
+        if "কমন্স" in c:
+            version = re.search(r"[০-৯]\.[০-৯]", c)
+            name = "CC BY-SA" if "অ্যালাইক" in c else "CC BY"
+            return f"{name} {version[0].translate(EN_DIGITS)}" if version else name
+    pd = [c for c in categories if PUBLIC_DOMAIN.search(c)]
+    if any("অনিশ্চিত" in c for c in pd):
+        return "Public domain (uncertain)"
+    local = {"পাবলিক ডোমেইন ভারত": "Public domain in India", "পাবলিক ডোমেইন বাংলাদেশ": "Public domain in Bangladesh"}
+    if any(c not in local for c in pd):
+        return "Public domain"
+    return local[pd[0]] if pd else None
+
 def extract_metadata(parse_data):
     meta = {
         "author": None, "author_id": None, "author_page": None, "role": "original",
         "translator": None, "translator_id": None, 
         "publish_year": None, "wikidata_id": None, "photo_url": None, 
-        "proofread_status": "unknown", "categories": []
+        "proofread_status": "unknown", "categories": [],
+        "license": license_of([c["category"].replace("_", " ") for c in parse_data.get("categories", [])])
     }
     
     # Categories (filter hidden)
@@ -244,7 +268,7 @@ def load_live(name):
 
 def previous_meta(book, author):
     """Metadata from the live catalog, for when Wikisource cannot be parsed."""
-    keys = ("author", "author_id", "translator", "publish_year", "wikidata_id", "proofread_status", "categories")
+    keys = ("author", "author_id", "translator", "publish_year", "wikidata_id", "proofread_status", "categories", "license")
     return {**extract_metadata({}), **{k: book[k] for k in keys if k in book},
             "author_page": author.get("author_page")}
 
@@ -263,11 +287,96 @@ def epub_meta(body):
         pass
     return m
 
+def book_details(body):
+    """Chapter list, word count and opening lines from a WSexport EPUB."""
+    chapters, words, previews = [], 0, []
+    with zipfile.ZipFile(io.BytesIO(body)) as z:
+        names = set(z.namelist())
+        nav = next((n for n in names if n.endswith("nav.xhtml")), None)
+        toc = BeautifulSoup(z.read(nav), "html.parser").find("nav", id="toc") if nav else None
+        for a in toc.find_all("a", href=True) if toc else []:
+            href = a["href"].split("#")[0]
+            path = nav.removesuffix("nav.xhtml") + urllib.parse.unquote(href)
+            if href in ("title.xhtml", "about.xhtml") or path not in names or any(c["href"] == href for c in chapters):
+                continue
+            chapters.append({"title": a.get_text(" ", strip=True), "href": href})
+            soup = BeautifulSoup(z.read(path), "html.parser")
+            for tag in soup(["head", "style", "table"]) + soup.find_all(class_=["wikisource-header-template", "pagenum", "reference"]):
+                tag.decompose()
+            for tag in soup.find_all(["br", "p", "div", "li"]):
+                tag.append("\n") if tag.name != "br" else tag.replace_with("\n")
+            words += sum(any(ch.isalnum() for ch in w) for w in soup.get_text().split())
+            paragraphs = (" ".join(p.get_text().split()) for p in soup.find_all("p"))
+            previews.append(next((p for p in paragraphs if len(p) >= 100), None))
+    # The first of several pages is the cover and front matter, so look there last.
+    preview = next((p for p in previews[1:] + previews[:1] if p), None)
+    if preview and len(preview) > 300:
+        preview = preview[:300].rsplit(" ", 1)[0] + "…"
+    return {"chapters": chapters, "word_count": words, "preview": preview}
+
+def wikidata(ids, props):
+    ids, found = sorted(set(ids)), {}
+    for i in range(0, len(ids), 50):
+        try:
+            found.update(api({"action": "wbgetentities", "ids": "|".join(ids[i:i + 50]),
+                              "props": props, "languages": "bn|en"}, WIKIDATA)["entities"])
+        except Exception as e:
+            print(f"Wikidata batch failed, keeping live values: {e!r}")
+        time.sleep(DELAY)
+    return found
+
+def claims(entity, prop):
+    found = [c for c in entity.get("claims", {}).get(prop, [])
+             if c["rank"] != "deprecated" and "datavalue" in c["mainsnak"]]
+    best = [c for c in found if c["rank"] == "preferred"] or found
+    return [c["mainsnak"]["datavalue"]["value"] for c in best]
+
+def label(entity, *languages):
+    return next((entity["labels"][l]["value"] for l in languages if l in entity.get("labels", {})), None)
+
+def claim_year(entity, prop):
+    for v in claims(entity, prop):
+        if v["precision"] >= 9 and v["time"].startswith("+"):
+            return str(int(v["time"][1:].split("-")[0])).translate(BN_DIGITS)
+    return None
+
+def enrich_books(index, live_books):
+    entities = wikidata([b["wikidata_id"] for b in index if b.get("wikidata_id")], "claims")
+    refs = {"publisher": "P123", "place": "P291"}
+    names = wikidata([v["id"] for e in entities.values() for p in refs.values() for v in claims(e, p)], "labels")
+    for b in index:
+        entity, live = entities.get(b.get("wikidata_id")), live_books.get(b["id"], {})
+        if entity is None:
+            fields = {k: live.get(k) for k in ("publisher", "place", "scan_url", "index_url")}
+        else:
+            fields = {}
+            for key, prop in refs.items():
+                ids = [v["id"] for v in claims(entity, prop)]
+                fields[key] = (", ".join(filter(None, (label(names[i], "bn", "en") for i in ids)))
+                               if all(i in names for i in ids) else live.get(key))
+            scan = claims(entity, "P996")
+            fields["scan_url"] = scan and "https://commons.wikimedia.org/wiki/File:" + urllib.parse.quote(scan[0].replace(" ", "_"))
+            fields["index_url"] = next(iter(claims(entity, "P1957")), None)
+        b.update({k: v for k, v in fields.items() if v})
+
+def enrich_authors(authors, live_authors):
+    entities = wikidata([a["wikidata_id"] for a in authors if a["wikidata_id"]], "claims|labels")
+    for a in authors:
+        entity, live = entities.get(a["wikidata_id"]), live_authors.get(a["id"], {})
+        if entity is None:
+            found = {k: live.get(k) for k in ("birth_year", "death_year", "name_en")}
+        else:
+            found = {"birth_year": claim_year(entity, "P569"), "death_year": claim_year(entity, "P570"),
+                     "name_en": label(entity, "en")}
+        for k, v in found.items():
+            a[k] = a.get(k) or v
+
 
 def main():
     EPUB_DIR.mkdir(parents=True, exist_ok=True)
     CAT_DIR.mkdir(parents=True, exist_ok=True)
     AUTHORS_DIR.mkdir(parents=True, exist_ok=True)
+    DETAILS_DIR.mkdir(parents=True, exist_ok=True)
 
     live_books = {b["id"]: b for b in load_live("index")}
     live_authors = {a["id"]: a for a in load_live("authors")}
@@ -325,6 +434,8 @@ def main():
         fn = f"{pageid}.epub"
         (EPUB_DIR / fn).write_bytes(body)
         size_bytes = len(body)
+        details = book_details(body)
+        (DETAILS_DIR / f"{pageid}.json").write_text(json.dumps({"id": str(pageid), **details}, ensure_ascii=False), encoding="utf-8")
         em = epub_meta(body)
         if not meta["author"]:
             meta["author"] = em.get("creator")
@@ -343,6 +454,8 @@ def main():
             "revid": current_revid,
             "proofread_status": meta["proofread_status"],
             "categories": meta["categories"],
+            "genres": [c for c in meta["categories"] if not NOT_GENRE.search(c)],
+            "word_count": details["word_count"],
             "size_bytes": size_bytes,
             "sha256": sha,
             "download_url": f"{WSEXPORT}?format={{format}}&lang=bn&page={enc}"
@@ -356,6 +469,8 @@ def main():
             book_record["translator"] = meta["translator"]
         if meta["publish_year"]:
             book_record["publish_year"] = meta["publish_year"]
+        if meta["license"]:
+            book_record["license"] = meta["license"]
         if meta["wikidata_id"]:
             book_record["wikidata_id"] = meta["wikidata_id"]
             
@@ -410,6 +525,10 @@ def main():
         if PROGRESS_EVERY and ((i + 1) % PROGRESS_EVERY == 0 or i + 1 == len(authors_map)):
             print(f"  Author [{i+1}/{len(authors_map)}]: {ainfo['name']}")
         time.sleep(DELAY)
+
+    print("\n=== Adding Wikidata details ===")
+    enrich_books(index, live_books)
+    enrich_authors(authors_map.values(), live_authors)
 
     manifest = {
         "schema_version": 3,

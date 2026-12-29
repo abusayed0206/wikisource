@@ -17,6 +17,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 | GET | `/catalog/index.json` | All books (array) |
 | GET | `/catalog/authors.json` | Author → books mapping and metadata |
 | GET | `/catalog/categories.json` | Category → books mapping |
+| GET | `/details/{id}.json` | One book's chapters, word count and preview |
 | GET | `/books/{pageid}.epub` | One complete EPUB file |
 | GET | `/authors/{author_id}.jpg` | Author photo |
 
@@ -99,6 +100,24 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
 | `translator` | string | *(Optional)* Translator name (if applicable). |
 | `publish_year` | string | *(Optional)* Original publication year (often in Bengali numerals). |
 | `wikidata_id` | string | *(Optional)* The Wikidata item ID of the book. |
+| `genres` | string[] | `categories` without author, year, licence, contest and maintenance tags. May be empty. |
+| `word_count` | int | Words in the EPUB text, tables excluded. |
+| `license` | string | *(Optional)* Status of the source text, from its Wikisource tags: `CC BY-SA 4.0`, `CC BY 4.0`, `Public domain`, `Public domain in India`, `Public domain in Bangladesh` or `Public domain (uncertain)`. |
+| `publisher` | string | *(Optional)* Publisher, from Wikidata. |
+| `place` | string | *(Optional)* Place of publication, from Wikidata. |
+| `scan_url` | string | *(Optional)* Scanned book on Wikimedia Commons. |
+| `index_url` | string | *(Optional)* Wikisource index page of the scan. |
+
+### `details/{id}.json`
+```json
+{
+  "id": "868164",
+  "chapters": [{"title": "প্রথম খণ্ড — প্রথম পরিচ্ছেদ", "href": "c1_80_dine_bhupradaksina_prathama_khanda_prathama_pariccheda.xhtml"}],
+  "word_count": 31924,
+  "preview": "…"
+}
+```
+`href` is the file inside the EPUB, usable with epub.js `rendition.display(href)`. It can change when the EPUB is rebuilt, so refetch both together. `preview` holds up to 300 characters, or `null` when the book has no prose.
 
 ### `authors.json`
 ```json
@@ -107,6 +126,7 @@ The Bengali Wikisource catalog is a set of **static JSON files + static EPUB fil
     {
       "id": "Q7241",
       "name": "জুল ভার্ন",
+      "name_en": "Jules Verne",
       "default_sort": "Jules Gabriel, Verne",
       "birth_year": "১৮২৮",
       "death_year": "১৯০৫",

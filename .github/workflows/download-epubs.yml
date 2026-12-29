@@ -68,6 +68,7 @@ jobs:
         run: |
           tar -cf output/epubs.tar -C output/epubs .
           tar -cf output/authors.tar -C output/authors .
+          tar -cf output/details.tar -C output/details .
           echo "=== release assets ==="
           ls -la output/ output/catalog/
           du -sh output/epubs.tar output/authors.tar
@@ -79,6 +80,7 @@ jobs:
           gh release create "$TAG" \
             output/epubs.tar \
             output/authors.tar \
+            output/details.tar \
             output/catalog/manifest.json \
             output/catalog/index.json \
             output/catalog/authors.json \

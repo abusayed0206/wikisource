@@ -56,24 +56,18 @@ jobs:
 
       - name: Download release assets
         run: |
-          mkdir -p deploy/epubs deploy/authors
+          mkdir -p deploy/epubs deploy/authors deploy/details
           gh release download "${{ steps.tag.outputs.tag }}" --dir deploy --clobber \
             --pattern '*.tar' --pattern '*.json'
           tar -xf deploy/epubs.tar -C deploy/epubs
           tar -xf deploy/authors.tar -C deploy/authors
+          # Releases before 2027 have no details.tar.
+          if [ -f deploy/details.tar ]; then tar -xf deploy/details.tar -C deploy/details; fi
           echo "EPUB count: $(find deploy/epubs -name '*.epub' | wc -l)"
           echo "Author count: $(find deploy/authors -name '*.jpg' | wc -l)"
           ls -la deploy/
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload catalog JSON to R2
-        run: |
-          for f in manifest index authors categories; do
-            aws s3 cp "deploy/$f.json" "s3://$BUCKET/catalog/$f.json" --endpoint-url "$EP" \
-              --content-type application/json --cache-control "public, max-age=86400" --no-progress
-          done
-          echo "Catalog uploaded to s3://$BUCKET/catalog/"
 
       - name: Upload EPUBs to R2
         run: |
@@ -90,6 +84,21 @@ jobs:
             --content-type "image/jpeg" --cache-control "public, max-age=86400" --no-progress
           echo "=== s3://$BUCKET/authors/ after ==="
           aws s3 ls "s3://$BUCKET/authors/" --endpoint-url "$EP"
+
+      - name: Upload book details to R2
+        run: |
+          aws s3 cp deploy/details/ "s3://$BUCKET/details/" --recursive --endpoint-url "$EP" \
+            --exclude "*" --include "*.json" \
+            --content-type application/json --cache-control "public, max-age=86400" --no-progress
+
+      # Last, so the catalog never lists a file that is not uploaded yet.
+      - name: Upload catalog JSON to R2
+        run: |
+          for f in manifest index authors categories; do
+            aws s3 cp "deploy/$f.json" "s3://$BUCKET/catalog/$f.json" --endpoint-url "$EP" \
+              --content-type application/json --cache-control "public, max-age=86400" --no-progress
+          done
+          echo "Catalog uploaded to s3://$BUCKET/catalog/"
 
       - name: Verify public access via custom domain
         run: |

@@ -21,14 +21,15 @@ Two GitHub Actions form the pipeline. Action 1 publishes a versioned GitHub rele
 │   3. Download complete EPUBs from ws-export.wmcloud.org (via curl)  │
 │   4. Extract EPUB metadata (dc:title/creator/language/rights)       │
 │   5. Build catalog JSON (manifest + index + authors + categories)   │
-│   6. Publish a GitHub release: epubs.tar + 4 JSON files             │
+│   6. Add publisher, place, scan links, author data (Wikidata)       │
+│   7. Publish a GitHub release: 3 tar files + 4 JSON files           │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │  (versioned release, e.g. epubs-2026-07-08)
 ┌──────────────────────────────▼──────────────────────────────────────┐
 │ ACTION 2 — deploy-cloudflare.yml  (consumer, started by Action 1)   │
 │   1. Download the release assets                                     │
-│   2. Upload catalog JSON → R2 /catalog/  (Cache-Control: 1 day)     │
-│   3. Upload EPUBs       → R2 /books/    (Cache-Control: 1 day)      │
+│   2. Upload EPUBs, photos, details → R2 (Cache-Control: 1 day)      │
+│   3. Upload catalog JSON → R2 /catalog/ last                        │
 │   4. Verify public access at bdlit.sayed.app                         │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │  (R2 public bucket + custom domain)
@@ -85,7 +86,7 @@ Trigger manually from the Actions UI or CLI:
 gh workflow run download-epubs.yml -f limit=0   # 0 = all books
 gh workflow run download-epubs.yml -f limit=5   # small test: no release, no deploy
 ```
-A full run creates a release tagged `epubs-YYYY-MM-DD` with `epubs.tar` + the 4 catalog JSONs, then deploys it.
+A full run creates a release tagged `epubs-YYYY-MM-DD` with `epubs.tar`, `authors.tar`, `details.tar` + the 4 catalog JSONs, then deploys it.
 
 ### Deploy to R2 (Action 2)
 ```bash
@@ -138,7 +139,7 @@ Releases created with the default `GITHUB_TOKEN` do **not** fire the `release` e
 
 ### `deploy-cloudflare.yml` (Action 2)
 - **Triggers:** started by Action 1 through `workflow_dispatch` (input `tag`), manually, or by a release a person publishes (`epubs-*` tags).
-- **What it does:** downloads the release, uploads catalog JSON + EPUBs to R2 (`/catalog/`, `/books/`), verifies public access.
+- **What it does:** downloads the release, uploads EPUBs, author photos and book details, then the catalog JSON, to R2 (`/books/`, `/authors/`, `/details/`, `/catalog/`), verifies public access.
 - **R2 layout:** `s3://wikisource/catalog/*.json` + `s3://wikisource/books/{pageid}.epub`.
 
 ---

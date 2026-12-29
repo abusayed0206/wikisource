@@ -10,12 +10,33 @@ def epub(text):
     return buf.getvalue()
 
 
+def claim(value, rank="normal"):
+    return {"rank": rank, "mainsnak": {"datavalue": {"value": value}}}
+
+
+WIKIDATA = {
+    "Q10": {"claims": {"P123": [claim({"id": "Q20"})], "P996": [claim("A b.pdf")], "P1957": [claim("index")]}},
+    "Q20": {"labels": {"en": {"value": "Press"}}},
+    "Q1": {"labels": {"en": {"value": "Name"}}, "claims": {
+        "P569": [claim({"time": "+1800-00-00T00:00:00Z", "precision": 7}), claim({"time": "+1861-05-07T00:00:00Z", "precision": 11})],
+        "P570": [claim({"time": "+1900-00-00T00:00:00Z", "precision": 9}), claim({"time": "+1941-00-00T00:00:00Z", "precision": 9}, "preferred")]}},
+}
+
+
+def wikidata_up(params, url=None):
+    return {"entities": {i: WIKIDATA[i] for i in params["ids"].split("|")}}
+
+
+def wikidata_down(params, url=None):
+    raise OSError("down")
+
+
 def book(i):
     return {"id": str(i), "title": f"b{i}", "revid": 1, "proofread_status": "validated", "categories": ["c"],
             "author": "A", "author_id": "Q1"}
 
 
-def crawl(live, titles, responses, parse=lambda t: {"revid": 2}):
+def crawl(live, titles, responses, parse=lambda t: {"revid": 2}, api=wikidata_down):
     """Run main() with the network replaced; returns (index by id, authors, manifest)."""
     responses = {f"{bc.LIVE}/catalog/index.json": json.dumps({"books": live}).encode(),
                  f"{bc.LIVE}/catalog/authors.json": json.dumps(
@@ -23,7 +44,7 @@ def crawl(live, titles, responses, parse=lambda t: {"revid": 2}):
                  **responses}
     bc.fetch = lambda url: (responses[url], None) if url in responses else (b"", "curl rc=22: 500")
     bc.enumerate_ready = lambda: [{"pageid": i, "title": f"b{i}"} for i in titles]
-    bc.parse_book, bc.parse_author, bc.DELAY = parse, lambda name: {}, 0
+    bc.parse_book, bc.parse_author, bc.api, bc.DELAY = parse, lambda name: {}, api, 0
     with contextlib.redirect_stdout(io.StringIO()):
         bc.main()
     load = lambda n: json.loads((bc.CAT_DIR / f"{n}.json").read_text(encoding="utf-8"))
@@ -61,5 +82,31 @@ try:
     raise AssertionError("published a shrunken catalog")
 except SystemExit:
     pass
+
+# Wikidata fills the details; when it is down, the live values stay.
+live = {**book(1), "wikidata_id": "Q10"}
+index, authors, _ = crawl([live], [1], {export(1): new}, parse=lambda t: {}, api=wikidata_up)
+assert index["1"]["publisher"] == "Press" and index["1"]["index_url"] == "index" and "place" not in index["1"]
+assert index["1"]["scan_url"] == "https://commons.wikimedia.org/wiki/File:A_b.pdf"
+assert (authors[0]["name_en"], authors[0]["birth_year"], authors[0]["death_year"]) == ("Name", "১৮৬১", "১৯৪১")
+index, _, _ = crawl([{**live, "publisher": "Old"}], [1], {export(1): new}, parse=lambda t: {})
+assert index["1"]["publisher"] == "Old"
+
+assert bc.license_of(["ক্রিয়েটিভ কমন্স অ্যাট্রিবিউশন শেয়ার অ্যালাইক ৪.০ আন্তর্জাতিক"]) == "CC BY-SA 4.0"
+assert bc.license_of(["ক্রিয়েটিভ কমন্স অ্যাট্রিবিউশন ৪.০ আন্তর্জাতিক"]) == "CC BY 4.0"
+assert bc.license_of(["পাবলিক ডোমেইন ভারত"]) == "Public domain in India"
+assert bc.license_of(["পাবলিক ডোমেইন ভারত", "পাবলিক ডোমেইন পুরাতন"]) == "Public domain"
+assert bc.license_of(["উপন্যাস"]) is None
+genres = [c for c in ("উপন্যাস", "রবীন্দ্রনাথ ঠাকুর রচিত", "১৯১৩ খ্রিস্টাব্দে প্রকাশিত", "PD-Russia") if not bc.NOT_GENRE.search(c)]
+assert genres == ["উপন্যাস"]
+
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("OPS/nav.xhtml", '<nav id="toc"><a href="title.xhtml">T</a><a href="c0.xhtml">Book</a><a href="c1.xhtml">One</a></nav>')
+    z.writestr("OPS/c0.xhtml", "<p>" + "cover " * 30 + "</p>")
+    z.writestr("OPS/c1.xhtml", '<style>x y</style><p><span class="pagenum">9</span>' + "word " * 100 + "</p>")
+details = bc.book_details(buf.getvalue())
+assert [c["href"] for c in details["chapters"]] == ["c0.xhtml", "c1.xhtml"] and details["word_count"] == 130
+assert details["preview"].startswith("word") and details["preview"].endswith("word…") and len(details["preview"]) <= 301
 
 print("ok")
