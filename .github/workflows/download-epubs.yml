@@ -78,6 +78,8 @@ jobs:
         if: ${{ (inputs.limit || '0') == '0' }}
         run: |
           TAG="epubs-$(date -u +%Y-%m-%d)"
+          # A second crawl on the same day gets the time added.
+          if gh release view "$TAG" >/dev/null 2>&1; then TAG="$TAG-$(date -u +%H%M)"; fi
           gh release create "$TAG" \
             output/epubs.tar \
             output/authors.tar \
